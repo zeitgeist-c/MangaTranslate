@@ -130,7 +130,7 @@ It also states the data flow plainly:
 
 ## Install
 
-Release package: `release/MangaLensTR-3.9.10.zip`.
+Release package: `release/MangaLensTR-3.9.11.zip`.
 
 The extension is loaded unpacked from `dist/` (live test copy):
 

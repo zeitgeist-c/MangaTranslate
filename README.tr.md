@@ -130,7 +130,7 @@ Veri akışını da açıkça yazar:
 
 ## Kurulum
 
-Sürüm paketi: `release/MangaLensTR-3.9.10.zip`.
+Sürüm paketi: `release/MangaLensTR-3.9.11.zip`.
 
 Uzantı `dist/` klasöründen paketsiz yüklenir (canlı test kopyası):
 
