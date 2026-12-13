@@ -11,6 +11,8 @@ const models = [
   { id: 'rtdetr-v4-small', file: 'detector-v4-s_int8.onnx', sha256: '5fe9e4f576e49d4e7e8b0e029d6d3cdc252abd4694113e1cae120e62c931ea79' }
 ];
 const sessions = new Map(), backends = new Map(), active = new Map();
+const MAX_IMAGE_BYTES = 50_000_000;
+const MAX_CROP_LENGTH = 4_000_000;
 let serial = Promise.resolve();
 async function modelSession(model) {
   if (!sessions.has(model.id)) {
@@ -33,11 +35,24 @@ async function imageFromSource(source, signal) {
   try {
     signal?.throwIfAborted(); signal?.addEventListener('abort', abort, { once: true });
     const response = await fetch(url.href, { credentials: 'omit', signal: controller.signal });
-    if (!response.ok || !response.headers.get('content-type')?.startsWith('image/')) throw new Error(`Görsel yüklenemedi: HTTP ${response.status}`);
-    blob = await response.blob();
-  } finally { clearTimeout(timer); signal?.removeEventListener('abort', abort); }
+    const type = response.headers.get('content-type');
+    if (!response.ok || !type?.toLowerCase().startsWith('image/') || !response.body) throw new Error(`Görsel yüklenemedi: HTTP ${response.status}`);
+    const tooLarge = () => new Error('Görsel dosyası 50 MB sınırını aşıyor.');
+    if (Number(response.headers.get('content-length')) > MAX_IMAGE_BYTES) throw tooLarge();
+    const reader = response.body.getReader(), parts = [];
+    let size = 0;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        size += value.byteLength;
+        if (size > MAX_IMAGE_BYTES) throw tooLarge();
+        parts.push(value);
+      }
+    } finally { reader.releaseLock(); }
+    blob = new Blob(parts, { type });
+  } finally { clearTimeout(timer); signal?.removeEventListener('abort', abort); controller.abort(); }
   signal?.throwIfAborted();
-  if (blob.size > 50_000_000) throw new Error('Görsel dosyası 50 MB sınırını aşıyor.');
   const imageId = await hash(await blob.arrayBuffer()), image = await createImageBitmap(blob);
   if (image.width * image.height > 100_000_000) { image.close(); throw new Error('Görsel 100 milyon piksel sınırını aşıyor.'); }
   return { image, imageId };
@@ -55,14 +70,39 @@ async function crop(image, box) {
   canvas.getContext('2d').drawImage(image, ...box.slice(0, 2), box[2] - box[0], box[3] - box[1], 0, 0, canvas.width, canvas.height);
   return canvas;
 }
+function detectionIdentity(detector, imageId) {
+  const fast = !['small', 'detailed'].includes(detector);
+  const model = fast ? models[1] : detector === 'small' ? models[2] : models[0];
+  const version = fast ? 'fast-v6' : detector === 'small' ? 'd6-small' : 'd6-detailed';
+  return { fast, model, version, key: `detection-v6:${version}:${model.sha256}:${imageId}` };
+}
+async function regionImage(image, region) {
+  if (region.needsReview) return null;
+  const bounds = regionCrop(region, image.width, image.height);
+  if (bounds[2] - bounds[0] > 1200 || bounds[3] - bounds[1] > 1200) return null;
+  const canvas = await crop(image, bounds);
+  try {
+    const encoded = await dataUrl(canvas);
+    return encoded.length <= MAX_CROP_LENGTH && encoded !== 'data:,' ? encoded : null;
+  } finally { canvas.width = 1; canvas.height = 1; }
+}
+async function cropDetected(source, detector, expectedImage, regionId, signal) {
+  const cached = await read(detectionIdentity(detector, expectedImage).key);
+  const region = cached?.regions.find(item => item.regionId === regionId);
+  if (!region || region.needsReview) return null;
+  const { image, imageId } = await imageFromSource(source, signal);
+  try {
+    if (imageId !== expectedImage) return null;
+    signal.throwIfAborted();
+    return regionImage(image, region);
+  } finally { image.close(); }
+}
 async function prepare(source, signal, progress, detector = 'fast') {
   const started = performance.now(), timing = {};
   const { image, imageId } = await imageFromSource(source, signal);
   timing.imageMs = performance.now() - started;
   try {
-    const fast = !['small', 'detailed'].includes(detector), model = fast ? models[1] : detector === 'small' ? models[2] : models[0];
-    const version = fast ? 'fast-v6' : detector === 'small' ? 'd6-small' : 'd6-detailed';
-    const key = `detection-v6:${version}:${model.sha256}:${imageId}`;
+    const { fast, model, version, key } = detectionIdentity(detector, imageId);
     let report = await read(key);
     timing.cached = !!report;
     if (!report) {
@@ -92,12 +132,8 @@ async function prepare(source, signal, progress, detector = 'fast') {
     for (const region of report.regions) {
       signal.throwIfAborted();
       if (region.needsReview) { regions.push({ ...region }); continue; }
-      const bounds = regionCrop(region, image.width, image.height);
-      // A giant merged detection is flagged, never downscaled into unreadable text.
-      if (bounds[2] - bounds[0] > 1200 || bounds[3] - bounds[1] > 1200) { regions.push({ ...region, needsReview: true, reason: 'oversized_region' }); continue; }
-      const canvas = await crop(image, bounds);
-      regions.push({ ...region, crop: await dataUrl(canvas) });
-      canvas.width = 1; canvas.height = 1;
+      const encoded = await regionImage(image, region);
+      regions.push(encoded ? { ...region, crop: encoded } : { ...region, needsReview: true, reason: 'oversized_region' });
     }
     return { ...report, regions, timing: { ...timing, totalMs: performance.now() - started } };
   } finally { image.close(); }
@@ -105,8 +141,9 @@ async function prepare(source, signal, progress, detector = 'fast') {
 async function renderCards(report, translations, minFont, signal) {
   if (!Number.isSafeInteger(report.width) || !Number.isSafeInteger(report.height) || report.width < 1 || report.height < 1 || report.width * report.height > 100_000_000) throw new Error('Geçersiz görsel boyutu.');
   const started = performance.now(), measure = new OffscreenCanvas(1, 1).getContext('2d'), patches = [], issues = [];
+  const byId = new Map(translations.map(translation => [translation.regionId, translation]));
   for (const region of report.regions) {
-    signal.throwIfAborted(); const translation = translations.find(t => t.regionId === region.regionId);
+    signal.throwIfAborted(); const translation = byId.get(region.regionId);
     const fail = reason => issues.push({ regionId: region.regionId, textBox: region.textBox, reason, translatedText: translation?.translatedText || '' });
     if (region.needsReview) { fail(region.reason || 'needs_review'); continue; }
     if (translation?.validationError) { fail('invalid_translation_result'); continue; }
@@ -173,6 +210,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   const execute = async () => {
     controller.signal.throwIfAborted();
     if (message.command === 'prepare') return prepare(message.source, controller.signal, progress, message.detector);
+    if (message.command === 'cropDetected') return cropDetected(message.source, message.detector, message.imageId, message.regionId, controller.signal);
     if (message.command === 'render') return render(message.source, message.report, message.translations, message.minFont, controller.signal, message.style);
     if (message.command === 'read') return read(message.key);
     if (message.command === 'write') return write(message.key, message.value);

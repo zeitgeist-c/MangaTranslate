@@ -2,6 +2,84 @@
 
 /* MLI18N dictionaries: source English, full Turkish, 11 more languages (single file). */
 
+{
+  const english = {
+    review_full: 'Show full text', review_retry: 'Retranslate this region', review_save: 'Save',
+    review_reset: 'Restore model result', review_original: 'Show original for this region',
+    review_translation: 'Turkish translation', review_source: 'Original term', review_show_translated: 'Include translated regions',
+    review_translated: 'Translated', review_glossary: 'Add to series glossary', review_series: 'Series: {series}',
+    review_series_needed: 'Select a series in Settings first.', review_saved: 'Saved',
+    review_glossary_conflict: 'Current entry: {previous}. Replace it with the new translation?',
+    review_replace: 'Replace', review_crop_unavailable: 'The verified crop is unavailable. Use the area selection tool for this region.',
+  };
+  const turkish = {
+    review_full: 'Tam metni göster', review_retry: 'Bu balonu yeniden çevir', review_save: 'Kaydet',
+    review_reset: 'Model sonucuna dön', review_original: 'Bu balonun orijinalini göster',
+    review_translation: 'Türkçe çeviri', review_source: 'Kaynak terim', review_show_translated: 'Çevrilen alanları da göster',
+    review_translated: 'Çevrildi', review_glossary: 'Seri sözlüğüne ekle', review_series: 'Seri: {series}',
+    review_series_needed: 'Önce Ayarlar’dan bir seri seçin.', review_saved: 'Kaydedildi',
+    review_glossary_conflict: 'Mevcut karşılık: {previous}. Yeni karşılıkla değiştirilsin mi?',
+    review_replace: 'Karşılığı değiştir', review_crop_unavailable: 'Doğrulanmış kırpma bulunamadı. Bu balon için alan seçme aracını kullanın.',
+  };
+  const other = {
+    de: ['Vollständigen Text anzeigen', 'Diesen Bereich neu übersetzen', 'Speichern', 'Modellergebnis wiederherstellen', 'Original dieses Bereichs anzeigen', 'Türkische Übersetzung', 'Originalbegriff', 'Übersetzte Bereiche einbeziehen', 'Übersetzt', 'Zum Serienglossar hinzufügen', 'Serie: {series}', 'Wählen Sie zuerst in den Einstellungen eine Serie.', 'Gespeichert', 'Aktueller Eintrag: {previous}. Durch die neue Übersetzung ersetzen?', 'Ersetzen', 'Der geprüfte Ausschnitt fehlt. Verwenden Sie die Bereichsauswahl.'],
+    es: ['Mostrar texto completo', 'Volver a traducir esta zona', 'Guardar', 'Restaurar resultado del modelo', 'Mostrar original de esta zona', 'Traducción al turco', 'Término original', 'Incluir zonas traducidas', 'Traducido', 'Añadir al glosario de la serie', 'Serie: {series}', 'Primero selecciona una serie en Ajustes.', 'Guardado', 'Entrada actual: {previous}. ¿Sustituirla por la nueva traducción?', 'Sustituir', 'El recorte verificado no está disponible. Utiliza la selección de zonas.'],
+    fr: ['Afficher le texte complet', 'Retraduire cette zone', 'Enregistrer', 'Restaurer le résultat du modèle', 'Afficher l’original de cette zone', 'Traduction en turc', 'Terme original', 'Inclure les zones traduites', 'Traduit', 'Ajouter au glossaire de la série', 'Série : {series}', 'Sélectionnez d’abord une série dans les paramètres.', 'Enregistré', 'Entrée actuelle : {previous}. La remplacer par la nouvelle traduction ?', 'Remplacer', 'La portion vérifiée est indisponible. Utilisez la sélection de zone.'],
+    it: ['Mostra testo completo', 'Traduci di nuovo questa area', 'Salva', 'Ripristina il risultato del modello', 'Mostra l’originale di questa area', 'Traduzione in turco', 'Termine originale', 'Includi le aree tradotte', 'Tradotto', 'Aggiungi al glossario della serie', 'Serie: {series}', 'Seleziona prima una serie nelle impostazioni.', 'Salvato', 'Voce attuale: {previous}. Sostituirla con la nuova traduzione?', 'Sostituisci', 'Il ritaglio verificato non è disponibile. Usa la selezione dell’area.'],
+    'pt-BR': ['Mostrar texto completo', 'Traduzir esta área novamente', 'Salvar', 'Restaurar resultado do modelo', 'Mostrar o original desta área', 'Tradução para turco', 'Termo original', 'Incluir áreas traduzidas', 'Traduzido', 'Adicionar ao glossário da série', 'Série: {series}', 'Primeiro selecione uma série nas configurações.', 'Salvo', 'Entrada atual: {previous}. Substituir pela nova tradução?', 'Substituir', 'O recorte verificado não está disponível. Use a seleção de área.'],
+    ru: ['Показать полный текст', 'Перевести эту область заново', 'Сохранить', 'Восстановить результат модели', 'Показать оригинал этой области', 'Перевод на турецкий', 'Исходный термин', 'Включить переведённые области', 'Переведено', 'Добавить в глоссарий серии', 'Серия: {series}', 'Сначала выберите серию в настройках.', 'Сохранено', 'Текущая запись: {previous}. Заменить её новым переводом?', 'Заменить', 'Проверенный фрагмент недоступен. Воспользуйтесь выбором области.'],
+    pl: ['Pokaż pełny tekst', 'Przetłumacz ten obszar ponownie', 'Zapisz', 'Przywróć wynik modelu', 'Pokaż oryginał tego obszaru', 'Tłumaczenie na turecki', 'Termin oryginalny', 'Pokaż też przetłumaczone obszary', 'Przetłumaczono', 'Dodaj do glosariusza serii', 'Seria: {series}', 'Najpierw wybierz serię w ustawieniach.', 'Zapisano', 'Obecny wpis: {previous}. Zastąpić go nowym tłumaczeniem?', 'Zastąp', 'Sprawdzony wycinek jest niedostępny. Użyj narzędzia zaznaczania obszaru.'],
+    nl: ['Volledige tekst tonen', 'Dit gebied opnieuw vertalen', 'Opslaan', 'Modelresultaat herstellen', 'Origineel van dit gebied tonen', 'Turkse vertaling', 'Oorspronkelijke term', 'Vertaalde gebieden opnemen', 'Vertaald', 'Toevoegen aan de woordenlijst van de serie', 'Serie: {series}', 'Kies eerst een serie in Instellingen.', 'Opgeslagen', 'Huidig item: {previous}. Vervangen door de nieuwe vertaling?', 'Vervangen', 'De geverifieerde uitsnede is niet beschikbaar. Gebruik de gebiedsselectie.'],
+    'zh-CN': ['显示完整译文', '重新翻译此区域', '保存', '恢复模型译文', '显示此区域的原文', '土耳其语译文', '原文术语', '包含已翻译区域', '已翻译', '添加到系列术语表', '系列：{series}', '请先在设置中选择系列。', '已保存', '当前条目：{previous}。要替换为新的译文吗？', '替换', '无法获取已验证的截图。请使用区域选择工具。'],
+    ja: ['全文を表示', 'この領域を再翻訳', '保存', 'モデルの訳文に戻す', 'この領域の原文を表示', 'トルコ語の訳文', '元の用語', '翻訳済み領域も表示', '翻訳済み', 'シリーズ用語集に追加', 'シリーズ：{series}', '先に設定でシリーズを選択してください。', '保存しました', '現在の登録内容：{previous}。新しい訳語に置き換えますか？', '置き換える', '確認済みの切り抜きを取得できません。範囲選択ツールを使ってください。'],
+    ko: ['전체 번역문 보기', '이 영역 다시 번역', '저장', '모델 번역으로 복원', '이 영역의 원문 보기', '튀르키예어 번역', '원어 용어', '번역된 영역도 표시', '번역됨', '시리즈 용어집에 추가', '시리즈: {series}', '먼저 설정에서 시리즈를 선택하세요.', '저장됨', '현재 항목: {previous}. 새 번역으로 바꿀까요?', '바꾸기', '확인된 잘라내기 이미지를 사용할 수 없습니다. 영역 선택 도구를 사용하세요.'],
+  };
+  const keys = Object.keys(english);
+  for (const [language, dictionary] of Object.entries(globalThis.MLI18N.STRINGS)) {
+    if (language === 'en' || language === 'tr') Object.assign(dictionary, language === 'tr' ? turkish : english);
+    else keys.forEach((key, index) => { dictionary[key] = other[language][index]; });
+  }
+}
+
+{
+  const english = {
+    glossary_series_changed: 'Choose the active series again before saving the glossary.',
+    glossary_term_invalid: 'Use a single-line source term and translation.',
+    glossary_term_limit: 'The glossary limit is 6,000 characters.',
+    glossary_edit_conflict: 'The glossary changed or contains conflicting terms. Check the current entries in Settings.',
+  };
+  for (const dictionary of Object.values(globalThis.MLI18N.STRINGS)) Object.assign(dictionary, english);
+  Object.assign(globalThis.MLI18N.STRINGS.tr, {
+    glossary_series_changed: 'Sözlüğü kaydetmeden önce etkin seriyi yeniden seçin.',
+    glossary_term_invalid: 'Kaynak terim ve çeviri birer satır olmalıdır.',
+    glossary_term_limit: 'Sözlük sınırı 6.000 karakterdir.',
+    glossary_edit_conflict: 'Sözlük değişmiş veya çakışan terimler içeriyor. Ayarlarda güncel terimleri kontrol edin.',
+  });
+}
+
+{
+  const keys = ['panel_close', 'panel_issue_unreadable', 'panel_issue_overflow', 'panel_issue_overlap', 'panel_issue_no_text', 'panel_issue_unverified'];
+  const labels = {
+    en: ['Close', 'Unreadable text', 'Translation does not fit', 'Translation cards overlap', 'No text detected', 'Uncertain text region'],
+    tr: ['Kapat', 'Metin okunamadı', 'Çeviri karta sığmadı', 'Çeviri kartları çakışıyor', 'Metin bulunamadı', 'Metin bölgesi doğrulanamadı'],
+    de: ['Schließen', 'Unleserlicher Text', 'Übersetzung passt nicht', 'Übersetzungskarten überlappen sich', 'Kein Text erkannt', 'Unsicherer Textbereich'],
+    es: ['Cerrar', 'Texto ilegible', 'La traducción no cabe', 'Las tarjetas de traducción se superponen', 'No se detectó texto', 'Zona de texto dudosa'],
+    fr: ['Fermer', 'Texte illisible', 'La traduction ne tient pas', 'Les cartes de traduction se chevauchent', 'Aucun texte détecté', 'Zone de texte incertaine'],
+    it: ['Chiudi', 'Testo illeggibile', 'La traduzione non entra', 'Le schede di traduzione si sovrappongono', 'Nessun testo rilevato', 'Area di testo incerta'],
+    'pt-BR': ['Fechar', 'Texto ilegível', 'A tradução não cabe', 'Os cartões de tradução se sobrepõem', 'Nenhum texto detectado', 'Área de texto incerta'],
+    ru: ['Закрыть', 'Нечитаемый текст', 'Перевод не помещается', 'Карточки перевода перекрываются', 'Текст не обнаружен', 'Сомнительная область текста'],
+    pl: ['Zamknij', 'Nieczytelny tekst', 'Tłumaczenie się nie mieści', 'Karty tłumaczeń nakładają się', 'Nie wykryto tekstu', 'Niepewny obszar tekstu'],
+    nl: ['Sluiten', 'Onleesbare tekst', 'Vertaling past niet', 'Vertaalkaarten overlappen', 'Geen tekst gedetecteerd', 'Onzeker tekstgebied'],
+    'zh-CN': ['关闭', '文字无法辨认', '译文放不下', '翻译卡片重叠', '未检测到文字', '文字区域不确定'],
+    ja: ['閉じる', '判読できないテキスト', '翻訳が収まらない', '翻訳カードが重なっています', 'テキストが検出されませんでした', '不確かなテキスト領域'],
+    ko: ['닫기', '읽을 수 없는 텍스트', '번역문이 카드에 들어가지 않음', '번역 카드가 겹침', '텍스트가 감지되지 않음', '확인되지 않은 텍스트 영역'],
+  };
+  for (const [language, values] of Object.entries(labels)) {
+    const dictionary = globalThis.MLI18N.STRINGS[language];
+    keys.forEach((key, index) => { dictionary[key] = values[index]; });
+  }
+}
+
 Object.assign(globalThis.MLI18N.STRINGS.en, {
   enable_toggle: 'Enable translation',
   settings: 'Settings',
@@ -871,6 +949,35 @@ Object.assign(globalThis.MLI18N.STRINGS.de, {
   panel_calls: '{n} Aufrufe',
   panel_report: 'Scan fertig: {cards} Übersetzungen gezeigt, {done}/{total} Bilder verarbeitet, {issues} Stellen prüfbedürftig, {errors} Fehler.\n{provider} / {model} · Anbieteraufrufe: {calls}\nDauer: {elapsed} s · Scan {scan} s · Karten {render} s.\nGruppen: {ok} ok, {failed} Fehler, {cached} Cache. Gesamtanfragezeit (parallel): {parallel} s.\nÜbersetzungen als schlichte Karten; Originaldatei bleibt erhalten. Evtl. wurde nicht aller Text gefunden.',
   panel_report_first_error: '\nErster Fehler: {error}',
+  // TODO translate: EN fallback (ui i18n parity gate)
+  nav_models: 'Models',
+  models_title: 'Models',
+  models_desc: 'Models come from your provider automatically. Switch off the ones you never use.',
+  models_search: 'Search models…',
+  models_all: 'All',
+  models_select_visible: '✓ All visible',
+  models_clear_visible: '✕ Clear visible',
+  models_visible: '{on} of {shown} visible on · {totalOn} of {total} total on',
+  models_refresh: 'Refresh',
+  models_loading: 'Loading…',
+  models_never: 'Never refreshed',
+  models_updated: 'Updated {date}',
+  models_refresh_failed: 'Refresh failed for {provider}; kept the previous list.',
+  models_no_keys: 'Add an active {provider} key first.',
+  models_empty: 'No models match this filter.',
+  models_count: '{count} models',
+  models_free_count: '{count} free',
+  models_free: 'Free',
+  models_paid: 'Paid',
+  models_image: 'image',
+  models_show_more: 'Show more ({count})',
+  models_show_less: 'Show less',
+  models_keep_one: 'At least one model must stay on.',
+  models_list: 'List',
+  models_catalog_fresh: 'Catalog {date} ✓',
+  models_about_hint: 'Fetch and choose models under the Models section.',
+  discovery_no_fetch: 'Model discovery needs fetch (service worker only).',
+  discovery_bad_response: 'Provider returned an unreadable model list.',
 });
 
 Object.assign(globalThis.MLI18N.STRINGS.es, {
@@ -1142,6 +1249,35 @@ Object.assign(globalThis.MLI18N.STRINGS.es, {
   panel_calls: '{n} llamadas',
   panel_report: 'Análisis listo: {cards} traducciones mostradas, {done}/{total} imágenes procesadas, {issues} puntos por revisar, {errors} errores.\n{provider} / {model} · solicitudes al proveedor: {calls}\nDuración: {elapsed} s · análisis {scan} s · tarjetas {render} s.\nGrupos: {ok} correctos, {failed} con error, {cached} caché. Tiempo total de solicitud (paralelo): {parallel} s.\nTraducciones como tarjetas simples; el archivo original se conserva. Puede que no se haya encontrado todo el texto.',
   panel_report_first_error: '\nPrimer error: {error}',
+  // TODO translate: EN fallback (ui i18n parity gate)
+  nav_models: 'Models',
+  models_title: 'Models',
+  models_desc: 'Models come from your provider automatically. Switch off the ones you never use.',
+  models_search: 'Search models…',
+  models_all: 'All',
+  models_select_visible: '✓ All visible',
+  models_clear_visible: '✕ Clear visible',
+  models_visible: '{on} of {shown} visible on · {totalOn} of {total} total on',
+  models_refresh: 'Refresh',
+  models_loading: 'Loading…',
+  models_never: 'Never refreshed',
+  models_updated: 'Updated {date}',
+  models_refresh_failed: 'Refresh failed for {provider}; kept the previous list.',
+  models_no_keys: 'Add an active {provider} key first.',
+  models_empty: 'No models match this filter.',
+  models_count: '{count} models',
+  models_free_count: '{count} free',
+  models_free: 'Free',
+  models_paid: 'Paid',
+  models_image: 'image',
+  models_show_more: 'Show more ({count})',
+  models_show_less: 'Show less',
+  models_keep_one: 'At least one model must stay on.',
+  models_list: 'List',
+  models_catalog_fresh: 'Catalog {date} ✓',
+  models_about_hint: 'Fetch and choose models under the Models section.',
+  discovery_no_fetch: 'Model discovery needs fetch (service worker only).',
+  discovery_bad_response: 'Provider returned an unreadable model list.',
 });
 
 Object.assign(globalThis.MLI18N.STRINGS.fr, {
@@ -1413,6 +1549,35 @@ Object.assign(globalThis.MLI18N.STRINGS.fr, {
   panel_calls: '{n} appels',
   panel_report: 'Analyse terminée : {cards} traductions affichées, {done}/{total} images traitées, {issues} points à vérifier, {errors} erreurs.\n{provider} / {model} · requêtes fournisseur : {calls}\nDurée : {elapsed} s · analyse {scan} s · cartes {render} s.\nGroupes : {ok} ok, {failed} en erreur, {cached} cache. Temps total de requête (parallèle) : {parallel} s.\nTraductions en cartes simples ; le fichier original est conservé. Il se peut que tout le texte n’ait pas été trouvé.',
   panel_report_first_error: '\nPremière erreur : {error}',
+  // TODO translate: EN fallback (ui i18n parity gate)
+  nav_models: 'Models',
+  models_title: 'Models',
+  models_desc: 'Models come from your provider automatically. Switch off the ones you never use.',
+  models_search: 'Search models…',
+  models_all: 'All',
+  models_select_visible: '✓ All visible',
+  models_clear_visible: '✕ Clear visible',
+  models_visible: '{on} of {shown} visible on · {totalOn} of {total} total on',
+  models_refresh: 'Refresh',
+  models_loading: 'Loading…',
+  models_never: 'Never refreshed',
+  models_updated: 'Updated {date}',
+  models_refresh_failed: 'Refresh failed for {provider}; kept the previous list.',
+  models_no_keys: 'Add an active {provider} key first.',
+  models_empty: 'No models match this filter.',
+  models_count: '{count} models',
+  models_free_count: '{count} free',
+  models_free: 'Free',
+  models_paid: 'Paid',
+  models_image: 'image',
+  models_show_more: 'Show more ({count})',
+  models_show_less: 'Show less',
+  models_keep_one: 'At least one model must stay on.',
+  models_list: 'List',
+  models_catalog_fresh: 'Catalog {date} ✓',
+  models_about_hint: 'Fetch and choose models under the Models section.',
+  discovery_no_fetch: 'Model discovery needs fetch (service worker only).',
+  discovery_bad_response: 'Provider returned an unreadable model list.',
 });
 
 Object.assign(globalThis.MLI18N.STRINGS.it, {
@@ -1684,6 +1849,35 @@ Object.assign(globalThis.MLI18N.STRINGS.it, {
   panel_calls: '{n} chiamate',
   panel_report: 'Scansione completata: {cards} traduzioni mostrate, {done}/{total} immagini elaborate, {issues} punti da controllare, {errors} errori.\n{provider} / {model} · richieste fornitore: {calls}\nDurata: {elapsed} s · scansione {scan} s · schede {render} s.\nGruppi: {ok} ok, {failed} in errore, {cached} cache. Tempo totale richieste (parallelo): {parallel} s.\nTraduzioni come semplici schede; il file originale è conservato. Potrebbe non essere stato trovato tutto il testo.',
   panel_report_first_error: '\nPrimo errore: {error}',
+  // TODO translate: EN fallback (ui i18n parity gate)
+  nav_models: 'Models',
+  models_title: 'Models',
+  models_desc: 'Models come from your provider automatically. Switch off the ones you never use.',
+  models_search: 'Search models…',
+  models_all: 'All',
+  models_select_visible: '✓ All visible',
+  models_clear_visible: '✕ Clear visible',
+  models_visible: '{on} of {shown} visible on · {totalOn} of {total} total on',
+  models_refresh: 'Refresh',
+  models_loading: 'Loading…',
+  models_never: 'Never refreshed',
+  models_updated: 'Updated {date}',
+  models_refresh_failed: 'Refresh failed for {provider}; kept the previous list.',
+  models_no_keys: 'Add an active {provider} key first.',
+  models_empty: 'No models match this filter.',
+  models_count: '{count} models',
+  models_free_count: '{count} free',
+  models_free: 'Free',
+  models_paid: 'Paid',
+  models_image: 'image',
+  models_show_more: 'Show more ({count})',
+  models_show_less: 'Show less',
+  models_keep_one: 'At least one model must stay on.',
+  models_list: 'List',
+  models_catalog_fresh: 'Catalog {date} ✓',
+  models_about_hint: 'Fetch and choose models under the Models section.',
+  discovery_no_fetch: 'Model discovery needs fetch (service worker only).',
+  discovery_bad_response: 'Provider returned an unreadable model list.',
 });
 
 Object.assign(globalThis.MLI18N.STRINGS['pt-BR'], {
@@ -1955,6 +2149,35 @@ Object.assign(globalThis.MLI18N.STRINGS['pt-BR'], {
   panel_calls: '{n} chamadas',
   panel_report: 'Varredura pronta: {cards} traduções exibidas, {done}/{total} imagens processadas, {issues} pontos para revisar, {errors} erros.\n{provider} / {model} · solicitações ao provedor: {calls}\nDuração: {elapsed} s · varredura {scan} s · cartões {render} s.\nGrupos: {ok} ok, {failed} com erro, {cached} cache. Tempo total de solicitação (paralelo): {parallel} s.\nTraduções como cartões simples; o arquivo original é mantido. Pode ser que nem todo o texto tenha sido encontrado.',
   panel_report_first_error: '\nPrimeiro erro: {error}',
+  // TODO translate: EN fallback (ui i18n parity gate)
+  nav_models: 'Models',
+  models_title: 'Models',
+  models_desc: 'Models come from your provider automatically. Switch off the ones you never use.',
+  models_search: 'Search models…',
+  models_all: 'All',
+  models_select_visible: '✓ All visible',
+  models_clear_visible: '✕ Clear visible',
+  models_visible: '{on} of {shown} visible on · {totalOn} of {total} total on',
+  models_refresh: 'Refresh',
+  models_loading: 'Loading…',
+  models_never: 'Never refreshed',
+  models_updated: 'Updated {date}',
+  models_refresh_failed: 'Refresh failed for {provider}; kept the previous list.',
+  models_no_keys: 'Add an active {provider} key first.',
+  models_empty: 'No models match this filter.',
+  models_count: '{count} models',
+  models_free_count: '{count} free',
+  models_free: 'Free',
+  models_paid: 'Paid',
+  models_image: 'image',
+  models_show_more: 'Show more ({count})',
+  models_show_less: 'Show less',
+  models_keep_one: 'At least one model must stay on.',
+  models_list: 'List',
+  models_catalog_fresh: 'Catalog {date} ✓',
+  models_about_hint: 'Fetch and choose models under the Models section.',
+  discovery_no_fetch: 'Model discovery needs fetch (service worker only).',
+  discovery_bad_response: 'Provider returned an unreadable model list.',
 });
 
 Object.assign(globalThis.MLI18N.STRINGS.ru, {
@@ -2226,6 +2449,35 @@ Object.assign(globalThis.MLI18N.STRINGS.ru, {
   panel_calls: '{n} вызовов',
   panel_report: 'Сканирование завершено: показано переводов {cards}, обработано изображений {done}/{total}, мест для проверки {issues}, ошибок {errors}.\n{provider} / {model} · запросов к провайдеру: {calls}\nДлительность: {elapsed} с · скан {scan} с · карточки {render} с.\nГруппы: {ok} ок, {failed} с ошибками, {cached} кэш. Общее время запросов (параллельно): {parallel} с.\nПереводы — простыми карточками; исходный файл сохранён. Возможно, найден не весь текст.',
   panel_report_first_error: '\nПервая ошибка: {error}',
+  // TODO translate: EN fallback (ui i18n parity gate)
+  nav_models: 'Models',
+  models_title: 'Models',
+  models_desc: 'Models come from your provider automatically. Switch off the ones you never use.',
+  models_search: 'Search models…',
+  models_all: 'All',
+  models_select_visible: '✓ All visible',
+  models_clear_visible: '✕ Clear visible',
+  models_visible: '{on} of {shown} visible on · {totalOn} of {total} total on',
+  models_refresh: 'Refresh',
+  models_loading: 'Loading…',
+  models_never: 'Never refreshed',
+  models_updated: 'Updated {date}',
+  models_refresh_failed: 'Refresh failed for {provider}; kept the previous list.',
+  models_no_keys: 'Add an active {provider} key first.',
+  models_empty: 'No models match this filter.',
+  models_count: '{count} models',
+  models_free_count: '{count} free',
+  models_free: 'Free',
+  models_paid: 'Paid',
+  models_image: 'image',
+  models_show_more: 'Show more ({count})',
+  models_show_less: 'Show less',
+  models_keep_one: 'At least one model must stay on.',
+  models_list: 'List',
+  models_catalog_fresh: 'Catalog {date} ✓',
+  models_about_hint: 'Fetch and choose models under the Models section.',
+  discovery_no_fetch: 'Model discovery needs fetch (service worker only).',
+  discovery_bad_response: 'Provider returned an unreadable model list.',
 });
 
 Object.assign(globalThis.MLI18N.STRINGS.pl, {
@@ -2497,6 +2749,35 @@ Object.assign(globalThis.MLI18N.STRINGS.pl, {
   panel_calls: '{n} wywołań',
   panel_report: 'Skan gotowy: pokazano tłumaczeń {cards}, przetworzono obrazów {done}/{total}, punktów do sprawdzenia {issues}, błędów {errors}.\n{provider} / {model} · żądań do dostawcy: {calls}\nCzas: {elapsed} s · skan {scan} s · karty {render} s.\nGrupy: {ok} ok, {failed} z błędami, {cached} pamięć. Całkowity czas żądań (równolegle): {parallel} s.\nTłumaczenia jako proste karty; oryginalny plik zachowany. Możliwe, że nie znaleziono całego tekstu.',
   panel_report_first_error: '\nPierwszy błąd: {error}',
+  // TODO translate: EN fallback (ui i18n parity gate)
+  nav_models: 'Models',
+  models_title: 'Models',
+  models_desc: 'Models come from your provider automatically. Switch off the ones you never use.',
+  models_search: 'Search models…',
+  models_all: 'All',
+  models_select_visible: '✓ All visible',
+  models_clear_visible: '✕ Clear visible',
+  models_visible: '{on} of {shown} visible on · {totalOn} of {total} total on',
+  models_refresh: 'Refresh',
+  models_loading: 'Loading…',
+  models_never: 'Never refreshed',
+  models_updated: 'Updated {date}',
+  models_refresh_failed: 'Refresh failed for {provider}; kept the previous list.',
+  models_no_keys: 'Add an active {provider} key first.',
+  models_empty: 'No models match this filter.',
+  models_count: '{count} models',
+  models_free_count: '{count} free',
+  models_free: 'Free',
+  models_paid: 'Paid',
+  models_image: 'image',
+  models_show_more: 'Show more ({count})',
+  models_show_less: 'Show less',
+  models_keep_one: 'At least one model must stay on.',
+  models_list: 'List',
+  models_catalog_fresh: 'Catalog {date} ✓',
+  models_about_hint: 'Fetch and choose models under the Models section.',
+  discovery_no_fetch: 'Model discovery needs fetch (service worker only).',
+  discovery_bad_response: 'Provider returned an unreadable model list.',
 });
 
 Object.assign(globalThis.MLI18N.STRINGS.nl, {
@@ -2768,6 +3049,35 @@ Object.assign(globalThis.MLI18N.STRINGS.nl, {
   panel_calls: '{n} aanroepen',
   panel_report: 'Scan klaar: {cards} vertalingen getoond, {done}/{total} afbeeldingen verwerkt, {issues} controlepunten, {errors} fouten.\n{provider} / {model} · providerverzoeken: {calls}\nDuur: {elapsed} s · scan {scan} s · kaarten {render} s.\nGroepen: {ok} ok, {failed} fout, {cached} cache. Totale verzoektijd (parallel): {parallel} s.\nVertalingen als eenvoudige kaarten; het originele bestand blijft behouden. Mogelijk is niet alle tekst gevonden.',
   panel_report_first_error: '\nEerste fout: {error}',
+  // TODO translate: EN fallback (ui i18n parity gate)
+  nav_models: 'Models',
+  models_title: 'Models',
+  models_desc: 'Models come from your provider automatically. Switch off the ones you never use.',
+  models_search: 'Search models…',
+  models_all: 'All',
+  models_select_visible: '✓ All visible',
+  models_clear_visible: '✕ Clear visible',
+  models_visible: '{on} of {shown} visible on · {totalOn} of {total} total on',
+  models_refresh: 'Refresh',
+  models_loading: 'Loading…',
+  models_never: 'Never refreshed',
+  models_updated: 'Updated {date}',
+  models_refresh_failed: 'Refresh failed for {provider}; kept the previous list.',
+  models_no_keys: 'Add an active {provider} key first.',
+  models_empty: 'No models match this filter.',
+  models_count: '{count} models',
+  models_free_count: '{count} free',
+  models_free: 'Free',
+  models_paid: 'Paid',
+  models_image: 'image',
+  models_show_more: 'Show more ({count})',
+  models_show_less: 'Show less',
+  models_keep_one: 'At least one model must stay on.',
+  models_list: 'List',
+  models_catalog_fresh: 'Catalog {date} ✓',
+  models_about_hint: 'Fetch and choose models under the Models section.',
+  discovery_no_fetch: 'Model discovery needs fetch (service worker only).',
+  discovery_bad_response: 'Provider returned an unreadable model list.',
 });
 
 Object.assign(globalThis.MLI18N.STRINGS['zh-CN'], {
@@ -3039,6 +3349,35 @@ Object.assign(globalThis.MLI18N.STRINGS['zh-CN'], {
   panel_calls: '{n} 次调用',
   panel_report: '扫描完成：已显示 {cards} 条翻译，已处理 {done}/{total} 张图片，待查 {issues} 项，错误 {errors} 个。\n{provider} / {model} · 服务商请求：{calls}\n用时：{elapsed} 秒 · 扫描 {scan} 秒 · 卡片 {render} 秒。\n分组：{ok} 成功，{failed} 失败，{cached} 缓存。请求总用时（并行）：{parallel} 秒。\n翻译以简洁卡片展示；原文件予以保留。可能未找到全部文本。',
   panel_report_first_error: '\n首个错误：{error}',
+  // TODO translate: EN fallback (ui i18n parity gate)
+  nav_models: 'Models',
+  models_title: 'Models',
+  models_desc: 'Models come from your provider automatically. Switch off the ones you never use.',
+  models_search: 'Search models…',
+  models_all: 'All',
+  models_select_visible: '✓ All visible',
+  models_clear_visible: '✕ Clear visible',
+  models_visible: '{on} of {shown} visible on · {totalOn} of {total} total on',
+  models_refresh: 'Refresh',
+  models_loading: 'Loading…',
+  models_never: 'Never refreshed',
+  models_updated: 'Updated {date}',
+  models_refresh_failed: 'Refresh failed for {provider}; kept the previous list.',
+  models_no_keys: 'Add an active {provider} key first.',
+  models_empty: 'No models match this filter.',
+  models_count: '{count} models',
+  models_free_count: '{count} free',
+  models_free: 'Free',
+  models_paid: 'Paid',
+  models_image: 'image',
+  models_show_more: 'Show more ({count})',
+  models_show_less: 'Show less',
+  models_keep_one: 'At least one model must stay on.',
+  models_list: 'List',
+  models_catalog_fresh: 'Catalog {date} ✓',
+  models_about_hint: 'Fetch and choose models under the Models section.',
+  discovery_no_fetch: 'Model discovery needs fetch (service worker only).',
+  discovery_bad_response: 'Provider returned an unreadable model list.',
 });
 
 Object.assign(globalThis.MLI18N.STRINGS.ja, {
@@ -3310,6 +3649,35 @@ Object.assign(globalThis.MLI18N.STRINGS.ja, {
   panel_calls: '{n}呼び出し',
   panel_report: 'スキャン完了: {cards}件の翻訳を表示、{done}/{total}画像を処理、要確認{issues}件、エラー{errors}件。\n{provider} / {model} · プロバイダーリクエスト: {calls}\n所要: {elapsed}秒 · スキャン{scan}秒 · カード{render}秒。\nグループ: {ok}成功、{failed}失敗、{cached}キャッシュ。総リクエスト時間（並列）: {parallel}秒。\n翻訳はシンプルなカード表示。元ファイルは保持されます。全テキストが見つかっていない場合があります。',
   panel_report_first_error: '\n最初のエラー: {error}',
+  // TODO translate: EN fallback (ui i18n parity gate)
+  nav_models: 'Models',
+  models_title: 'Models',
+  models_desc: 'Models come from your provider automatically. Switch off the ones you never use.',
+  models_search: 'Search models…',
+  models_all: 'All',
+  models_select_visible: '✓ All visible',
+  models_clear_visible: '✕ Clear visible',
+  models_visible: '{on} of {shown} visible on · {totalOn} of {total} total on',
+  models_refresh: 'Refresh',
+  models_loading: 'Loading…',
+  models_never: 'Never refreshed',
+  models_updated: 'Updated {date}',
+  models_refresh_failed: 'Refresh failed for {provider}; kept the previous list.',
+  models_no_keys: 'Add an active {provider} key first.',
+  models_empty: 'No models match this filter.',
+  models_count: '{count} models',
+  models_free_count: '{count} free',
+  models_free: 'Free',
+  models_paid: 'Paid',
+  models_image: 'image',
+  models_show_more: 'Show more ({count})',
+  models_show_less: 'Show less',
+  models_keep_one: 'At least one model must stay on.',
+  models_list: 'List',
+  models_catalog_fresh: 'Catalog {date} ✓',
+  models_about_hint: 'Fetch and choose models under the Models section.',
+  discovery_no_fetch: 'Model discovery needs fetch (service worker only).',
+  discovery_bad_response: 'Provider returned an unreadable model list.',
 });
 
 Object.assign(globalThis.MLI18N.STRINGS.ko, {
@@ -3581,4 +3949,58 @@ Object.assign(globalThis.MLI18N.STRINGS.ko, {
   panel_calls: '{n}회 호출',
   panel_report: '스캔 완료: 번역 {cards}건 표시, 이미지 {done}/{total} 처리, 확인할 항목 {issues}건, 오류 {errors}건。\n{provider} / {model} · 제공자 요청: {calls}\n소요: {elapsed}초 · 스캔 {scan}초 · 카드 {render}초。\n그룹: {ok} 성공, {failed} 실패, {cached} 캐시. 총 요청 시간(병렬): {parallel}초。\n번역은 간단한 카드로 표시. 원본 파일은 유지됩니다. 모든 텍스트를 찾지 못했을 수 있습니다.',
   panel_report_first_error: '\n첫 번째 오류: {error}',
+  // TODO translate: EN fallback (ui i18n parity gate)
+  nav_models: 'Models',
+  models_title: 'Models',
+  models_desc: 'Models come from your provider automatically. Switch off the ones you never use.',
+  models_search: 'Search models…',
+  models_all: 'All',
+  models_select_visible: '✓ All visible',
+  models_clear_visible: '✕ Clear visible',
+  models_visible: '{on} of {shown} visible on · {totalOn} of {total} total on',
+  models_refresh: 'Refresh',
+  models_loading: 'Loading…',
+  models_never: 'Never refreshed',
+  models_updated: 'Updated {date}',
+  models_refresh_failed: 'Refresh failed for {provider}; kept the previous list.',
+  models_no_keys: 'Add an active {provider} key first.',
+  models_empty: 'No models match this filter.',
+  models_count: '{count} models',
+  models_free_count: '{count} free',
+  models_free: 'Free',
+  models_paid: 'Paid',
+  models_image: 'image',
+  models_show_more: 'Show more ({count})',
+  models_show_less: 'Show less',
+  models_keep_one: 'At least one model must stay on.',
+  models_list: 'List',
+  models_catalog_fresh: 'Catalog {date} ✓',
+  models_about_hint: 'Fetch and choose models under the Models section.',
+  discovery_no_fetch: 'Model discovery needs fetch (service worker only).',
+  discovery_bad_response: 'Provider returned an unreadable model list.',
 });
+
+{
+  const keys = ['chapter_scope', 'chapter_scope_all', 'chapter_scope_current', 'chapter_scope_remaining', 'panel_scope_ambiguous', 'panel_scope_counts'];
+  const start = { en: 'Translate', tr: 'Çevir', de: 'Übersetzen', es: 'Traducir', fr: 'Traduire', it: 'Traduci',
+    'pt-BR': 'Traduzir', ru: 'Перевести', pl: 'Przetłumacz', nl: 'Vertalen', 'zh-CN': '翻译', ja: '翻訳', ko: '번역' };
+  const labels = {
+    en: ['Chapter scan scope', 'Entire chapter', 'Current image', 'From here to the end', 'Center the image you want in the reading area, then try again.', '{found} found · {cached} from cache · {processed} processed'],
+    tr: ['Bölüm tarama kapsamı', 'Tüm bölüm', 'Bu görsel', 'Buradan bölüm sonuna', 'İstediğiniz görseli okuma alanına ortalayıp yeniden deneyin.', '{found} bulundu · {cached} önbellekten · {processed} işlendi'],
+    de: ['Scanbereich', 'Ganzes Kapitel', 'Aktuelles Bild', 'Von hier bis zum Ende', 'Das gewünschte Bild im Lesebereich zentrieren und erneut versuchen.', '{found} gefunden · {cached} aus dem Cache · {processed} verarbeitet'],
+    es: ['Alcance del escaneo', 'Capítulo completo', 'Imagen actual', 'Desde aquí hasta el final', 'Centra la imagen en el área de lectura y vuelve a intentarlo.', '{found} encontradas · {cached} en caché · {processed} procesadas'],
+    fr: ['Portée de l’analyse', 'Chapitre entier', 'Image actuelle', 'À partir d’ici jusqu’à la fin', 'Centrez l’image voulue dans la zone de lecture et réessayez.', '{found} trouvées · {cached} du cache · {processed} traitées'],
+    it: ['Ambito della scansione', 'Intero capitolo', 'Immagine corrente', 'Da qui alla fine', 'Centra l’immagine nell’area di lettura e riprova.', '{found} trovate · {cached} dalla cache · {processed} elaborate'],
+    'pt-BR': ['Escopo da leitura', 'Capítulo inteiro', 'Imagem atual', 'Daqui até o fim', 'Centralize a imagem na área de leitura e tente novamente.', '{found} encontradas · {cached} em cache · {processed} processadas'],
+    ru: ['Область сканирования', 'Вся глава', 'Текущее изображение', 'Отсюда до конца', 'Расположите нужное изображение по центру и попробуйте ещё раз.', 'Найдено {found} · из кеша {cached} · обработано {processed}'],
+    pl: ['Zakres skanowania', 'Cały rozdział', 'Bieżący obraz', 'Od tego miejsca do końca', 'Wyśrodkuj obraz w obszarze czytania i spróbuj ponownie.', 'Znaleziono {found} · z pamięci {cached} · przetworzono {processed}'],
+    nl: ['Scanbereik', 'Hele hoofdstuk', 'Huidige afbeelding', 'Vanaf hier tot het einde', 'Centreer de gewenste afbeelding in het leesgebied en probeer het opnieuw.', '{found} gevonden · {cached} uit cache · {processed} verwerkt'],
+    'zh-CN': ['章节扫描范围', '整个章节', '当前图片', '从这里到末尾', '请将所需图片移到阅读区域的中央，然后重试。', '找到 {found} 张 · 缓存 {cached} 张 · 已处理 {processed} 张'],
+    ja: ['章のスキャン範囲', '章全体', '現在の画像', 'ここから最後まで', '対象の画像を閲覧領域の中央に表示してから再試行してください。', '{found} 件検出 · {cached} 件キャッシュ · {processed} 件処理済み'],
+    ko: ['챕터 스캔 범위', '전체 챕터', '현재 이미지', '여기부터 끝까지', '원하는 이미지를 읽기 영역 중앙에 놓고 다시 시도하세요.', '{found}개 발견 · 캐시 {cached}개 · 처리 {processed}개'],
+  };
+  for (const [language, values] of Object.entries(labels)) {
+    globalThis.MLI18N.STRINGS[language].chapter_start = start[language];
+    keys.forEach((key, index) => { globalThis.MLI18N.STRINGS[language][key] = values[index]; });
+  }
+}

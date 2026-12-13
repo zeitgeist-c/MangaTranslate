@@ -1,0 +1,21 @@
+# MangaTranslate evaluation — Python test/bağımlılık kilidi (yalnız evaluation araçları)
+# Doğrudan kullananlar:
+#   tools/db-reference.py        -> numpy, cv2 (opencv-python), pyclipper, shapely
+#   tools/prepare-gpu-model.py   -> onnx (sys.path: .local/python-deps)
+#   tools/locate-regressions.py  -> numpy, PIL (Pillow)
+# Seçim gerekçesi: kabukta fiilen kurulu ve aynı araçlarla ölçülen set esas alındı
+# (numpy 2.4.3, opencv-python 5.1.0.95, pyclipper 1.4.0, shapely 2.2.0,
+# protobuf 6.33.5, Pillow 13.0.0) — bunlar PyPI'da var ve Python 3.11 ile uyumlu.
+# numpy 2.5.x Python >=3.12 istiyor, bu kabuk 3.11.9 olduğu için 2.4.3'te kalındı.
+# onnx kabukta kurulu değil; PyPI güncel 1.23.2 seçildi (numpy>=1.23.2,
+# protobuf>=6.31.1, typing_extensions>=4.7.1, ml_dtypes>=0.5.4 ister).
+# ml_dtypes/typing_extensions onnx'in geçişli bağımlılıklarıdır; kilitte açık pinlenir.
+numpy==2.4.3
+opencv-python==5.1.0.95
+pyclipper==1.4.0
+shapely==2.2.0
+onnx==1.23.2
+protobuf==6.33.5
+ml_dtypes==0.5.4
+typing_extensions==4.15.0
+Pillow==13.0.0

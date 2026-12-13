@@ -263,7 +263,11 @@ textarea {
   color:white}
 .primary:hover {
   background:#548eef}
-.translation-actions>.primary {
+.chapter-actions {
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:8px}
+.chapter-actions>.primary {
   width:100%;
   font-weight:650;
   padding:12px}
@@ -324,7 +328,7 @@ textarea {
 .settings-nav button {
   text-align:left;
   background:transparent}
-.settings-nav button[aria-selected=true] {
+.settings-nav button[aria-current=page] {
   background:#243554;
   border-color:#446499}
 .settings-content {

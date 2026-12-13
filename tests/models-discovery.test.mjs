@@ -28,6 +28,11 @@ test('openrouter discovery requires image input and marks free/paid from pricing
   assert.equal(P.normalizeDiscovered('openrouter', { id: 'text/only-model', architecture: { input_modalities: ['text'] }, pricing: { prompt: '0', completion: '0' } }, 'k1'), null);
   assert.equal(P.normalizeDiscovered('openrouter', { id: 'openrouter/free' }, 'k1'), null);
   assert.equal(P.normalizeDiscovered('openrouter', { id: 'x/y:free' }, 'k1').free, true);
+  const imageCharge = P.normalizeDiscovered('openrouter', { id: 'x/vision', pricing: { prompt: '0', completion: '0', image: '0.01' } }, 'k1');
+  assert.equal(P.isPaidModel(imageCharge), true);
+  const missingCompletion = P.normalizeDiscovered('openrouter', { id: 'x/partial', pricing: { prompt: '0', completion: null } }, 'k1');
+  assert.equal(missingCompletion.free, null);
+  assert.equal(P.isFreeModel(missingCompletion), false);
 });
 
 test('discoverModels pages gemini, stops openrouter under a full page, rejects bad keys', async () => {
@@ -98,6 +103,18 @@ test('nextGeminiModel chains discovered ids after the static order', () => {
   assert.equal(P.nextGeminiModel('gemma-4-26b-a4b-it', ['gemini-9-new']), 'gemini-9-new');
   assert.equal(P.nextGeminiModel('gemini-9-new', ['gemini-9-new']), null);
   assert.equal(P.nextGeminiModel('gemini-3.5-flash-lite'), 'gemma-4-26b-a4b-it');
+  assert.equal(P.nextGeminiModel('gemini-3.5-flash-lite', ['gemini-9-new'], ['gemini-9-new']), 'gemini-9-new');
+  assert.equal(P.nextGeminiModel('gemini-3.5-flash-lite', [], ['gemini-3.5-flash-lite']), null);
+});
+
+test('migration skips a disabled default and stops when no model is enabled', () => {
+  const raw = { translationProvider: 'openrouter', openrouterModel: 'retired/model' };
+  const prefs = { ...P.defaultPrefs(), enabled: ['openrouter:meta/muse-ember'] };
+  assert.equal(P.migrate(raw, prefs).model, 'meta/muse-ember');
+  assert.equal(P.settings({ translationProvider: 'openrouter' }, prefs).model, 'meta/muse-ember');
+  const none = P.migrate(raw, { ...prefs, enabled: [] });
+  assert.equal(none.model, null);
+  assert.equal(none.migrated, false);
 });
 
 test('routerBody accepts an explicit allow-list', () => {
@@ -105,4 +122,10 @@ test('routerBody accepts an explicit allow-list', () => {
   const body = P.routerBody('x/new-free:free', 'p', imgs, 8192, false, ['x/new-free:free']);
   assert.equal(body.model, 'x/new-free:free');
   assert.throws(() => P.routerBody('x/new-free:free', 'p', imgs), /Bilinmeyen OpenRouter/);
+});
+
+test('provider prompts include translation preferences without sending the enabled model catalog', () => {
+  const prompt = P.style({ contentType: 'manga', series: 'Example Series', glossary: 'Example glossary', allowed: { gemini: ['private-model-id'] } });
+  assert.match(prompt, /Example Series.*Example glossary/);
+  assert.doesNotMatch(prompt, /private-model-id/);
 });

@@ -37,7 +37,7 @@ Text detection runs locally. Only the crops you choose are sent to the provider 
 |---|---|
 | **Region select** | drag a box over any text and get the Turkish version in place |
 | **Auto translate** | detect the page's text blocks and translate them in one pass |
-| **Whole chapter** | scan the reader page, translate every bubble, place the result inside the safe area |
+| **Chapter scan** | translate detected regions in the current image, from the current image to the end, or across the entire chapter |
 | **Two providers** | Gemini (direct) or OpenRouter — per-provider key lists |
 | **Key rotation** | requests walk the saved keys in order; a key that returns 429 or hits its quota is rested and the next one is used |
 | **Provider failover** | on Gemini 429/503 the next model in the list is tried automatically; other transient errors chain only when you opt in |
@@ -62,11 +62,13 @@ The toolbar popup, 360 px wide.
 **Translation model** — the model list for the selected provider, with the active choice highlighted. Under it, a key summary shows how many keys are registered and whether the active one is usable (`2 keys saved`).
 
 **Actions**
-- `Translate full chapter` — the whole-chapter path: scan the page, translate every block, place the text.
+- `Translate` — choose **Current image**, **From here to the end**, or **Entire chapter**. The panel shows detection progress, cached results and provider sends.
 - `Select area` — drag a box on the page and translate only that.
 - `Auto Translate` — automatic detection and translation of the page's text blocks.
 
 The note under the buttons is deliberate: *"Full-chapter preview · Uncertain areas need review."* Whole-chapter is a preview feature — text that could not be identified with confidence is left for you to check instead of being painted over.
+
+In the chapter panel, open **View and control tools → Checklist** to jump to a region. You can show its full translation, compare the original, request a new translation for that region, or save a local correction. Use **Include translated regions** to review fitted cards too. Use **Add to series glossary** to reuse a term in new scans for the active series.
 
 **Usage counters** — minute, today, total. They count requests actually sent; cache hits and skipped blocks do not inflate them.
 
@@ -130,7 +132,7 @@ It also states the data flow plainly:
 
 ## Install
 
-Release package: `release/MangaLensTR-3.9.11.zip`.
+Release package: `release/MangaLensTR-3.10.0.zip`.
 
 The extension is loaded unpacked from `dist/` (live test copy):
 
@@ -175,7 +177,7 @@ No analytics, no account, no telemetry server. The only outbound traffic is the 
 There is no build step: the extension is plain HTML/CSS/JS loaded unpacked. To work on it:
 
 1. Load the folder unpacked as above.
-2. Edit the files under `popup/`, `options/`, `content/` (or `page/`).
+2. Edit the files under `popup/`, `options/`, `src/` (content scripts: `content.js`, `page/`).
 3. Press the reload button on the extension card and refresh the manga page.
 
 ## Known limits

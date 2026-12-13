@@ -12,12 +12,13 @@ const sources = await Promise.all(
 
 function fixture(fetchImpl, seed = {}) {
   const stored = { ...seed };
+  const listeners = [];
   const context = vm.createContext({
     crypto: webcrypto, TextEncoder, AbortSignal, setTimeout, clearTimeout, console,
     URL,
     fetch: fetchImpl,
     chrome: {
-      runtime: { id: 'test-id', onMessage: { addListener() {} } },
+      runtime: { id: 'test-id', getURL: path => 'chrome-extension://test-id/' + path, onMessage: { addListener: fn => listeners.push(fn) } },
       storage: {
         sync: { get: async () => ({}), set: async () => {} },
         local: {
@@ -31,7 +32,12 @@ function fixture(fetchImpl, seed = {}) {
   });
   sources.forEach(s => vm.runInContext(s, context));
   vm.runInContext("MLI18N.__testLang('tr')", context);
-  return { context, stored };
+  const fromSettings = message => new Promise(resolve => {
+    const sender = { id: 'test-id', url: 'chrome-extension://test-id/options/settings.html#models/gemini' };
+    for (const listener of listeners) if (listener(message, sender, resolve)) return;
+    throw new Error('Settings message was not handled');
+  });
+  return { context, stored, fromSettings };
 }
 
 const geminiList = async () => ({
@@ -85,6 +91,23 @@ test('refresh without keys throws openly; total failure keeps the previous list'
   assert.equal(result.ok, false);
   assert.equal(result.kept, 0);
   assert.deepEqual(await f2.context.MLProviders.modelPreferences(), before);
+});
+
+test('a setting changed while discovery is running stays changed after the refresh', async () => {
+  let start, release;
+  const started = new Promise(resolve => { start = resolve; });
+  const response = new Promise(resolve => { release = resolve; });
+  const { context, stored, fromSettings } = fixture(async () => { start(); return response; }, seedKeys);
+  const refreshing = context.mlRefreshModels('gemini');
+  await started;
+  const reply = await fromSettings({
+    type: 'ML_MODELS_SET_ENABLED', provider: 'gemini', modelIds: ['gemini-3.5-flash-lite'], enabled: false,
+  });
+  assert.equal(reply.ok, true);
+  release(await geminiList());
+  await refreshing;
+  assert.ok(!stored.modelPreferences.enabled.includes('gemini:gemini-3.5-flash-lite'));
+  assert.ok(stored.modelPreferences.enabled.includes('gemini:gemini-9-new'));
 });
 
 test('openrouter refresh keeps other providers and merges pages transparently', async () => {

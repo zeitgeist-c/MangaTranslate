@@ -2,6 +2,7 @@
 const $ = id => document.getElementById(id), prefs = ['content-type', 'local-detector', 'font-size', 'series-name', 'translation-instructions', 'translation-glossary', 'contributor-consent', 'gemini-fallback'];
 /* T() comes from i18n.js (loaded first in settings.html); do not redeclare. */
 let provider = 'gemini', section = 'keys', dirty = false, listing = 0, formSaving = false, adding = false;
+let glossaryBase = '', glossaryBaseSeries = '', glossaryLoading;
 let modelListing = 0, modelCollapsed = { gemini: true };
 const modelFilter = {};
 const modelBusy = new Set();
@@ -11,9 +12,17 @@ function notice(text) { $('notice').textContent = text; $('notice').hidden = !te
 function markDirty(value) { dirty = value; $('dirty-status').textContent = dirty ? T('unsaved') : T('no_changes'); }
 function preferenceValues() { return { contentType: $('content-type').value, localDetector: $('local-detector').value, translationFontSize: Number($('font-size').value),
   seriesName: $('series-name').value.trim(), translationInstructions: $('translation-instructions').value, translationGlossary: $('translation-glossary').value, contributorConsent: $('contributor-consent').checked, geminiFallback: $('gemini-fallback').checked }; }
+async function glossaryRequest(type, data = {}) {
+  const reply = await chrome.runtime.sendMessage({ type, ...data });
+  if (!reply?.ok) throw new Error(reply?.error || T('conn_failed'));
+  return reply.value;
+}
 async function loadPreferences() {
-  if (dirty || formSaving) return; const s = await MLUI.settings(); if (dirty || formSaving) return;
-  for (const [id, value] of [['content-type', s.contentType], ['local-detector', s.localDetector], ['font-size', s.translationFontSize], ['series-name', s.seriesName], ['translation-instructions', s.translationInstructions], ['translation-glossary', s.translationGlossary]]) $(id).value = value;
+  if (dirty || formSaving) return;
+  const [s, state] = await Promise.all([MLUI.settings(), glossaryRequest('ML_GLOSSARY_GET')]);
+  if (dirty || formSaving) return;
+  glossaryBase = state.glossary; glossaryBaseSeries = state.series;
+  for (const [id, value] of [['content-type', s.contentType], ['local-detector', s.localDetector], ['font-size', s.translationFontSize], ['series-name', state.series], ['translation-instructions', s.translationInstructions], ['translation-glossary', state.glossary]]) $(id).value = value;
   $('contributor-consent').checked = s.contributorConsent; $('gemini-fallback').checked = s.geminiFallback === true;
 }
 async function renderKeys() {
@@ -36,7 +45,13 @@ async function renderKeys() {
       b.onclick = async () => { b.disabled = true; try { await action(); notice(''); } catch (error) { notice(error.message); } finally { await renderKeys().catch(error => notice(error.message)); } }; actions.append(b);
     };
     const checkId = currentProvider + ':' + entry.id;
-    button(checking.has(checkId) ? T('checking') : T('check_now'), async () => { checking.add(checkId); await renderKeys(); try { await MLUI.keys(currentProvider, 'CHECK', { id: entry.id }); } finally { checking.delete(checkId); } }, checking.has(checkId));
+    button(checking.has(checkId) ? T('checking') : T('check_now'), async () => {
+      checking.add(checkId);
+      try {
+        await renderKeys();
+        await MLUI.keys(currentProvider, 'CHECK', { id: entry.id });
+      } finally { checking.delete(checkId); }
+    }, checking.has(checkId));
     button(entry.active ? T('badge_active') : T('make_active'), () => MLUI.keys(currentProvider, 'ACTIVATE', { id: entry.id }), entry.active);
     button(T('rename'), async () => { const label = prompt(T('rename_prompt'), entry.label); if (label !== null) await MLUI.keys(currentProvider, 'RENAME', { id: entry.id, label }); });
     button(T('delete'), async () => { if (confirm(entry.active && list.length > 1 ? T('delete_active_confirm') : T('delete_confirm'))) await MLUI.keys(currentProvider, 'DELETE', { id: entry.id }); }, false, true);
@@ -73,8 +88,9 @@ async function renderModels() {
     const actions = document.createElement('div'); actions.className = 'key-actions';
     const refreshButton = document.createElement('button'); refreshButton.type = 'button'; refreshButton.textContent = T('models_refresh'); refreshButton.disabled = modelBusy.has(name);
     refreshButton.onclick = async () => {
-      if (modelBusy.has(name)) return; modelBusy.add(name); await renderModels();
-      try { await MLUI.modelsRefresh(name); notice(''); }
+      if (modelBusy.has(name)) return;
+      modelBusy.add(name);
+      try { await renderModels(); await MLUI.modelsRefresh(name); notice(''); }
       catch (error) { notice(error.message); }
       finally { modelBusy.delete(name); await renderModels().catch(err => notice(err.message)); }
     };
@@ -85,36 +101,22 @@ async function renderModels() {
       const chip = document.createElement('button'); chip.type = 'button';
       chip.textContent = b === 'all' ? T('models_all') : b === 'free' ? T('models_free') : T('models_paid');
       chip.classList.toggle('on', bucket === b);
+      chip.setAttribute('aria-pressed', String(bucket === b));
       chip.onclick = () => { modelFilter[name] = b; renderModels().catch(error => notice(error.message)); };
       seg.append(chip);
     }
     tools.append(seg);
-    const applyBulk = async on => {
-      const next = await MLProviders.modelPreferences().catch(() => MLProviders.defaultPrefs());
-      const set = new Set(next.enabled || []);
-      for (const m of visible) { const k = `${name}:${m.modelId}`; if (on) set.add(k); else set.delete(k); }
-      if (!set.size) { notice(T('models_keep_one')); return; }
-      next.enabled = [...set];
-      await MLProviders.saveModelPreferences(next); notice('');
-      await renderModels().catch(error => notice(error.message));
-    };
     const selectAll = document.createElement('button'); selectAll.type = 'button'; selectAll.className = 'bulk'; selectAll.textContent = T('models_select_visible');
-    selectAll.onclick = () => applyBulk(true).catch(error => notice(error.message));
+    selectAll.disabled = !visible.length || onVisible === visible.length;
+    selectAll.onclick = () => changeModels(selectAll, name, visible.map(m => m.modelId), true);
     const clearAll = document.createElement('button'); clearAll.type = 'button'; clearAll.className = 'bulk ghost'; clearAll.textContent = T('models_clear_visible');
-    clearAll.onclick = () => applyBulk(false).catch(error => notice(error.message));
+    clearAll.disabled = !onVisible;
+    clearAll.onclick = () => changeModels(clearAll, name, visible.map(m => m.modelId), false);
     tools.append(selectAll, clearAll); card.append(tools);
     for (const m of shown) {
       const row = document.createElement('label'); row.className = 'model-pick';
       const box = document.createElement('input'); box.type = 'checkbox'; box.checked = enabled.has(`${name}:${m.modelId}`);
-      box.onchange = async () => {
-        const next = await MLProviders.modelPreferences().catch(() => MLProviders.defaultPrefs());
-        const set = new Set(next.enabled || []), key = `${name}:${m.modelId}`;
-        if (box.checked) set.add(key); else set.delete(key);
-        if (!set.size) { notice(T('models_keep_one')); await renderModels().catch(() => {}); return; }
-        next.enabled = [...set];
-        await MLProviders.saveModelPreferences(next); notice('');
-        await renderModels().catch(error => notice(error.message));
-      };
+      box.onchange = () => changeModels(box, name, [m.modelId], box.checked);
       const text = document.createElement('span');
       const label = document.createElement('strong'); label.textContent = m.label; text.append(label);
       const meta = document.createElement('div'); meta.className = 'hint';
@@ -134,6 +136,16 @@ async function renderModels() {
     parent.append(card);
   }
 }
+async function changeModels(control, name, modelIds, enabled) {
+  control.disabled = true;
+  try { await MLUI.setModelsEnabled(name, modelIds, enabled); notice(''); }
+  catch (error) { notice(error.message); }
+  finally { await renderModels().catch(error => notice(error.message)); }
+}
+function renderCurrentSection() {
+  if (section === 'keys') renderKeys().catch(error => notice(error.message));
+  if (section === 'models') renderModels().catch(error => notice(error.message));
+}
 function applyRoute() {
   const [nextSection, nextProvider] = location.hash.slice(1).split('/');
   if (dirty && section === 'preferences' && nextSection !== 'preferences') {
@@ -142,10 +154,9 @@ function applyRoute() {
   }
   if (provider !== nextProvider && !adding) { $('new-key').value = ''; $('new-label').value = ''; }
   section = ['keys', 'preferences', 'models', 'about'].includes(nextSection) ? nextSection : 'keys'; provider = ['gemini', 'openrouter'].includes(nextProvider) ? nextProvider : 'gemini';
-  for (const name of ['keys', 'preferences', 'models', 'about']) { $('section-' + name).hidden = section !== name; document.querySelector(`[data-section="${name}"]`).setAttribute('aria-selected', String(section === name)); }
+  for (const name of ['keys', 'preferences', 'models', 'about']) { $('section-' + name).hidden = section !== name; document.querySelector(`[data-section="${name}"]`).setAttribute('aria-current', section === name ? 'page' : 'false'); }
   for (const name of ['gemini', 'openrouter']) $('keys-' + name).setAttribute('aria-pressed', String(provider === name));
-  renderKeys().catch(error => notice(error.message));
-  renderModels().catch(error => notice(error.message));
+  renderCurrentSection();
 }
 function navigate(nextSection, nextProvider) {
   if (adding) return;
@@ -157,7 +168,20 @@ function navigate(nextSection, nextProvider) {
 for (const b of document.querySelectorAll('[data-section]')) b.onclick = () => navigate(b.dataset.section, provider);
 for (const name of ['gemini', 'openrouter']) $('keys-' + name).onclick = () => navigate('keys', name);
 for (const id of prefs) $(id).addEventListener('input', () => markDirty(true));
-$('series-name').addEventListener('change', async () => { const { seriesGlossaries = {} } = await chrome.storage.local.get('seriesGlossaries'); const name = $('series-name').value.trim(); if (Object.hasOwn(seriesGlossaries, name)) $('translation-glossary').value = seriesGlossaries[name]; });
+$('series-name').addEventListener('change', () => {
+  const name = $('series-name').value.trim();
+  const text = $('translation-glossary').value;
+  const previous = glossaryBase;
+  const pending = glossaryRequest('ML_GLOSSARY_GET', { series: name }).then(state => {
+    if (section !== 'preferences' || $('series-name').value.trim() !== name) return;
+    glossaryBase = state.glossary; glossaryBaseSeries = name;
+    if ($('translation-glossary').value === text && text === previous) $('translation-glossary').value = state.glossary;
+  });
+  glossaryLoading = pending;
+  pending.catch(error => notice(error.message)).finally(() => {
+    if (glossaryLoading === pending) glossaryLoading = null;
+  });
+});
 $('add-form').onsubmit = async event => {
   event.preventDefault(); if (adding) return; adding = true; $('add-button').disabled = true;
   try { await MLUI.keys(provider, 'ADD', { key: $('new-key').value, label: $('new-label').value }); $('new-key').value = ''; $('new-label').value = ''; notice(T('key_saved')); }
@@ -166,18 +190,27 @@ $('add-form').onsubmit = async event => {
 };
 $('preferences-form').onsubmit = async event => {
   event.preventDefault(); if (formSaving) return; formSaving = true; $('save-preferences').disabled = true;
-  const values = preferenceValues(), { translationGlossary, ...sync } = values;
   try {
-    const { seriesGlossaries = {} } = await chrome.storage.local.get('seriesGlossaries');
-    if (values.seriesName) Object.defineProperty(seriesGlossaries, values.seriesName, { value: translationGlossary, enumerable: true, writable: true, configurable: true });
-    await chrome.storage.local.set({ translationGlossary, seriesGlossaries }); await chrome.storage.sync.set(sync);
-    if (JSON.stringify(preferenceValues()) === JSON.stringify(values)) markDirty(false); notice(T('prefs_saved'));
+    if (glossaryLoading) await glossaryLoading;
+    const values = preferenceValues();
+    if (glossaryBaseSeries !== values.seriesName) throw new Error(T('glossary_series_changed'));
+    const state = await glossaryRequest('ML_GLOSSARY_SAVE_PREFS', { preferences: values, expectedGlossary: glossaryBase });
+    glossaryBase = state.glossary; glossaryBaseSeries = state.series;
+    if (JSON.stringify(preferenceValues()) === JSON.stringify(values)) {
+      $('translation-glossary').value = state.glossary;
+      markDirty(false);
+    }
+    notice(T('prefs_saved'));
   } catch (error) { notice(T('prefs_save_failed', { error: error.message })); }
   finally { formSaving = false; $('save-preferences').disabled = false; }
 };
 window.addEventListener('beforeunload', event => { if (dirty || adding) { event.preventDefault(); event.returnValue = ''; } });
 window.addEventListener('hashchange', applyRoute);
-chrome.storage.onChanged.addListener((changes, area) => { renderKeys().catch(error => notice(error.message)); renderModels().catch(error => notice(error.message)); loadPreferences().catch(error => notice(error.message)); if (area === 'sync' && changes && changes[MLI18N.KEY]) { MLI18N.init().then(() => fillLanguageSelect($('ui-language'), MLI18N.lang)).catch(() => {}); } });
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (section === 'keys' && area === 'local' && (changes.googleApiKeys || changes.openrouterApiKeys)) renderCurrentSection();
+  if (section === 'models' && area === 'local' && changes.modelPreferences) renderCurrentSection();
+  if (area === 'sync' || (area === 'local' && changes.translationGlossary)) loadPreferences().catch(error => notice(error.message));
+});
 $('model-search').addEventListener('input', () => renderModels().catch(error => notice(error.message)));
 $('version').textContent = 'v' + chrome.runtime.getManifest().version;
 function fillLanguageSelect(select, current) {
@@ -190,13 +223,24 @@ function fillLanguageSelect(select, current) {
   select.value = current;
 }
 (async () => {
+  MLI18N.watchStorage();
   await MLI18N.init();
   fillLanguageSelect($('ui-language'), MLI18N.lang);
-  $('ui-language').onchange = async () => {
-    MLI18N.set($('ui-language').value);
-    await MLI18N.init();
+  MLI18N.onChange(() => {
+    MLI18N.applyStatic();
+    document.documentElement.lang = MLI18N.lang;
     fillLanguageSelect($('ui-language'), MLI18N.lang);
-    await loadPreferences().catch(error => notice(error.message));
+    markDirty(dirty);
+    renderCurrentSection();
+  });
+  $('ui-language').onchange = async () => {
+    const select = $('ui-language');
+    select.disabled = true;
+    try { await MLI18N.set(select.value); }
+    catch (error) {
+      select.value = MLI18N.lang;
+      notice(T('settings_save_failed', { error: error.message }));
+    } finally { select.disabled = false; }
   };
   applyRoute(); loadPreferences().catch(error => notice(error.message));
 })();

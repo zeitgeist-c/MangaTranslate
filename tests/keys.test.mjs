@@ -60,6 +60,14 @@ test('metadata checks use correct headers and never generate a translation', asy
   const [key] = await action(f, 'openrouter'), [result] = await action(f, 'openrouter', 'CHECK', { id: key.id });
   assert.equal(result.status, 'invalid'); assert.ok(!JSON.stringify(result).includes(routerKey));
 });
+test('key checks preserve HTTP quota status even if the body is not JSON', async () => {
+  const f = fixture({ openrouterApiKey: routerKey });
+  f.fetch(async () => ({ ok: false, status: 429, json: async () => { throw new SyntaxError('HTML gateway response'); } }));
+  const [key] = await action(f, 'openrouter');
+  const [result] = await action(f, 'openrouter', 'CHECK', { id: key.id });
+  assert.equal(result.status, 'rate_limited');
+  assert.equal(f.requests[0].options.redirect, 'error');
+});
 test('a late check never recreates a deleted key or overwrites concurrent edits', async () => {
   const f = fixture({ openrouterApiKey: routerKey }); let release; f.fetch(() => new Promise(resolve => { release = resolve; }));
   const [key] = await action(f, 'openrouter'), checking = action(f, 'openrouter', 'CHECK', { id: key.id });

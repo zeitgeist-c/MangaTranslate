@@ -25,23 +25,33 @@ globalThis.MLI18N = (() => {
   const CODES = new Set(LANGUAGES.map(l => l.code));
   const KEY = 'uiLanguage';
   let lang = 'en';
+  let revision = 0;
+  let watching = false;
 
   function resolve(code) { return CODES.has(code) ? code : 'en'; }
 
   async function get() {
+    const currentRevision = revision;
     try {
-      const s = await chrome.storage.sync.get({ [KEY]: null });
-      // Without a record the current language is kept (test hook / early default untouched).
-      if (s[KEY] != null) lang = resolve(s[KEY]);
+      const s = await chrome.storage.sync.get({ [KEY]: 'en' });
+      if (currentRevision === revision) lang = resolve(s[KEY]);
     } catch { /* lang korunur */ }
     return lang;
   }
 
-  function set(code) {
-    lang = resolve(code);
-    try { chrome.storage.sync.set({ [KEY]: lang }); } catch { /* yoksay */ }
-    notify();
+  async function set(code) {
+    const next = resolve(code);
+    const currentRevision = revision;
+    await chrome.storage.sync.set({ [KEY]: next });
+    if (currentRevision === revision) updateLanguage(next);
     return lang;
+  }
+
+  function updateLanguage(next) {
+    revision++;
+    if (next === lang) return;
+    lang = next;
+    notify();
   }
 
   const listeners = new Set();
@@ -59,13 +69,13 @@ globalThis.MLI18N = (() => {
   /** Storage'dan gelen dil degisimini ic dile uygula + abonelere bildir. */
   function watchStorage() {
     try {
-      if (typeof chrome === 'undefined' || !chrome.storage?.onChanged) return;
+      if (watching || typeof chrome === 'undefined' || !chrome.storage?.onChanged) return;
       chrome.storage.onChanged.addListener((changes, area) => {
         if (area === 'sync' && changes && changes[KEY]) {
-          const next = resolve(changes[KEY].newValue);
-          if (next !== lang) { lang = next; notify(); }
+          updateLanguage(resolve(changes[KEY].newValue));
         }
       });
+      watching = true;
     } catch { /* yoksay */ }
   }
 

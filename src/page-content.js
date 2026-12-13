@@ -6,8 +6,17 @@
   globalThis.MLI18N && globalThis.MLI18N.get().catch(() => {});
   let job, running = false, paused = false, epoch = 0, panel, statusNode, original = false, boxes = false;
   const layers = new Map();
+  const reportsByPage = new Map();
+  let originalRegion, reviewDetails, showTranslated = false;
   let controller, resumePending, actionLink, pauseButton, resumeButton, retryButton, counterNode, panelCollapsed = false;
-  let stageNodes = [], barFill, metaNode, logNode;
+  let stageNodes = [], barFill, metaNode, logNode, checklist, checklistButton, selectedIssue;
+  const issueReasons = new Map([
+    ['invalid_translation_result', 'panel_issue_invalid_format'],
+    ['unreadable_or_pending', 'panel_issue_unreadable'],
+    ['text_overflow', 'panel_issue_overflow'],
+    ['card_overlap', 'panel_issue_overlap'],
+    ['no_text_detected', 'panel_issue_no_text'],
+  ]);
   const eventLog = [];
   function logEvent(text) {
     eventLog.unshift({ at: Date.now(), text });
@@ -24,7 +33,7 @@
     }
   }
   const pendingRequests = new Set();
-  let saveChain = Promise.resolve(), segmentClock = 0, blockedTimer;
+  let saveChain = Promise.resolve(), segmentClock = 0, blockedTimer, autoResumeTimer, showingBlock = false;
   const request = (type, data = {}, signal = controller?.signal) => new Promise((resolve, reject) => {
     const requestId = crypto.randomUUID();
     const cancelLocal = () => {
@@ -37,9 +46,10 @@
       if (error) reject(error); else resolve(value);
     };
     const abort = () => { cancelLocal(); finish(new DOMException(T('panel_paused_abort'), 'AbortError')); };
-    const limit = type === 'ML_PREPARE' ? 180000 : type === 'ML_TRANSLATE' ? 300000 : type === 'ML_RENDER' ? 60000 : 15000;
+    const translation = type === 'ML_TRANSLATE' || type === 'ML_RETRY_REGION';
+    const limit = type === 'ML_PREPARE' ? 180000 : translation ? 300000 : type === 'ML_RENDER' ? 60000 : 15000;
     const timer = setTimeout(() => {
-      cancelLocal(); finish(new Error(type === 'ML_TRANSLATE'
+      cancelLocal(); finish(new Error(translation
         ? T('panel_translate_timeout')
         : T('panel_op_timeout')));
     }, limit);
@@ -61,7 +71,7 @@
     statusNode.hidden = panelCollapsed && !blocked;
     pauseButton.hidden = !running || paused || blocked || finished;
     resumeButton.hidden = running && !paused && !blocked || finished;
-    retryButton.hidden = !blocked && !(job?.pages || []).some(p => p.state === 'error');
+    retryButton.hidden = !blocked && !(job?.pages || []).some(p => p.state === 'error' || p.state === 'review' && p.issues?.some(issue => issue.reason === 'unreadable_or_pending'));
     retryButton.disabled = Number(job?.blocked?.retryAt || 0) > Date.now();
     const phase = job?.state === 'paused' ? T('panel_phase_paused') : blocked ? T('panel_phase_action') : finished ? T('panel_phase_done') :
       ({ detecting: T('panel_phase_detecting'), translating: T('panel_phase_translating'), rendering: T('panel_phase_rendering') })[((job?.pages || []).find(p => ['detecting', 'translating', 'rendering'].includes(p.state)) || {}).state] || T('panel_phase_running');
@@ -81,11 +91,25 @@
       s.pill.classList.toggle('active', i === activeIndex && running);
     });
     if (barFill) barFill.style.width = total ? Math.round(100 * values[2] / total) + '%' : '0%';
-    if (metaNode) metaNode.textContent = job?.config ? `${job.config.provider} / ${job.config.model} · ${job.providerCalls || 0} istek` : '';
+    if (metaNode) metaNode.textContent = job?.config ? `${job.config.provider} / ${job.config.model} · ${T('panel_scope_counts', {
+      found: (job.discovery?.imageCount ?? total) + (job.discovery?.partial ? '+' : ''),
+      cached: pages.filter(p => p.cacheComplete && ['done', 'review'].includes(p.state)).length,
+      processed: values[2],
+    })}` : '';
   }
-  const status = text => { if (blockedTimer) { globalThis.clearInterval?.(blockedTimer); blockedTimer=null; } ensurePanel(); statusNode.textContent = text; actionLink.hidden = true; controls(); };
+  function clearBlockNotice() {
+    if (blockedTimer) { globalThis.clearInterval?.(blockedTimer); blockedTimer = null; }
+    if (autoResumeTimer) { clearTimeout(autoResumeTimer); autoResumeTimer = null; }
+    showingBlock = false;
+  }
+  const status = text => {
+    if (showingBlock) return;
+    ensurePanel(); statusNode.textContent = text; actionLink.hidden = true; controls();
+  };
   const blockedStatus = error => {
+    clearBlockNotice();
     status(T('panel_scan_stopped') + '\n' + error.message);
+    showingBlock = true;
     const allowed = ['https://openrouter.ai/settings/preferences', 'https://openrouter.ai/settings/privacy'];
     actionLink.hidden = !allowed.includes(error.actionUrl); if (!actionLink.hidden) actionLink.href = error.actionUrl;
     if (error.retryAt > Date.now()) {
@@ -95,10 +119,216 @@
         statusNode.textContent=base+'\n'+(seconds ? T('panel_retry_in', { seconds }) : auto ? T('panel_auto_continue') : T('panel_no_auto')); controls();
         if (!seconds && blockedTimer) { globalThis.clearInterval?.(blockedTimer); blockedTimer=null; }
       }; tick(); blockedTimer=globalThis.setInterval?.(tick,1000);
-      if (auto) { const token = epoch; logEvent(T('panel_wait_limit'));
-        setTimeout(() => { if (token === epoch && !paused && job?.state === 'blocked') start({ resume: true, retry: true }).catch(() => {}); }, Math.min(error.retryAt - Date.now(), 300000)); }
+      if (auto) {
+        const token = epoch; logEvent(T('panel_wait_limit'));
+        const resumeWhenReady = () => {
+          if (token !== epoch || paused || job?.state !== 'blocked') return;
+          const remaining = error.retryAt - Date.now();
+          if (remaining > 0 || running) autoResumeTimer = setTimeout(resumeWhenReady, Math.min(Math.max(100, remaining), 2147483647));
+          else start({ resume: true, retry: true }).catch(() => {});
+        };
+        resumeWhenReady();
+      }
     }
   };
+  function revealIssue(page, issue) {
+    const img = elementFor(page.source);
+    if (!img?.isConnected) throw new Error(T('panel_image_changed'));
+    selectedIssue = issue?.regionId ? { source: page.source, regionId: issue.regionId } : null;
+    synchronize();
+    const layer = layers.get(page.source);
+    const marker = issue?.regionId ? layer?.markers.get(issue.regionId) : null;
+    if (marker && !layer.root.hidden) {
+      marker.scrollIntoView({ block: 'center', inline: 'nearest' });
+      return;
+    }
+    const y = issue?.textBox?.[1];
+    if (Number.isFinite(y) && y > 0 && img.naturalHeight > 0) {
+      img.scrollIntoView({ block: 'start', inline: 'nearest' });
+      window.scrollBy(0, Math.min(y / img.naturalHeight, 1) * img.getBoundingClientRect().height - innerHeight / 2);
+    } else img.scrollIntoView({ block: 'center', inline: 'nearest' });
+  }
+  const regionPayload = (page, regionId) => ({ jobId: job.id, source: page.source, imageId: page.imageId, regionId });
+  function effectiveTranslations(page) {
+    const entries = new Map((page.translations || []).map(region => [region.regionId, region]));
+    for (const [regionId, translatedText] of Object.entries(page.edits || {})) {
+      if (typeof translatedText === 'string') entries.set(regionId, { ...entries.get(regionId), regionId, translatedText, status: 'translated', validationError: undefined });
+    }
+    return [...entries.values()];
+  }
+  async function renderReviewedPage(page, report) {
+    const activeJob = job;
+    const result = await request('ML_RENDER', { source: page.source, report, translations: effectiveTranslations(page), minFont: 12, style: 'card' }, null);
+    if (activeJob !== job || reportsByPage.get(page) !== report || !elementFor(page.source)) return;
+    if (!panel?.isConnected) { await save(null); return; }
+    draw(page.source, report, result);
+    page.translated = result.patches.length; page.issues = result.issues;
+    if (!page.error) page.state = result.issues.length ? 'review' : 'done';
+    await save(null); controls();
+  }
+  function reviewButton(parent, label, action) {
+    const button = document.createElement('button');
+    button.type = 'button'; button.textContent = T(label);
+    button.onclick = action; parent.append(button);
+    return button;
+  }
+  function revealFullText(text, trigger) {
+    const modal = document.createElement('dialog'), value = document.createElement('p');
+    modal.className = 'review-text'; modal.setAttribute('aria-label', T('review_full'));
+    value.textContent = text; modal.append(value);
+    const close = reviewButton(modal, 'panel_close', () => modal.close());
+    modal.addEventListener('close', () => { modal.remove(); trigger.focus(); }, { once: true });
+    reviewDetails.append(modal); modal.showModal(); close.focus();
+  }
+  async function glossaryEditor(container, originalText, translatedText) {
+    const { series } = await request('ML_GLOSSARY_GET', {}, null);
+    if (!series) throw new Error(T('review_series_needed'));
+    const form = document.createElement('form'), feedback = document.createElement('div');
+    feedback.setAttribute('role', 'status');
+    const seriesLabel = document.createElement('div'); seriesLabel.textContent = T('review_series', { series });
+    form.append(seriesLabel);
+    const addField = (key, value) => {
+      const label = document.createElement('label'), input = document.createElement('input');
+      label.textContent = T(key); input.value = value; input.required = true; input.maxLength = 300;
+      label.append(input); form.append(label); return input;
+    };
+    const term = addField('review_source', originalText), translation = addField('review_translation', translatedText);
+    const submit = document.createElement('button');
+    submit.type = 'submit'; submit.textContent = T('review_save');
+    let conflict;
+    form.onsubmit = async event => {
+      event.preventDefault(); submit.disabled = true;
+      try {
+        const selected = { series, term: term.value, translation: translation.value };
+        if (conflict?.term === selected.term && conflict.translation === selected.translation) selected.expectedTranslation = conflict.previous;
+        const result = await request('ML_GLOSSARY_ADD', selected, null);
+        conflict = result.status === 'conflict' ? { ...selected, previous: result.previous } : null;
+        feedback.textContent = conflict ? T('review_glossary_conflict', { previous: result.previous ?? '—' }) : T('review_saved');
+        submit.textContent = T(conflict ? 'review_replace' : 'review_save');
+      } catch (error) { feedback.textContent = error.message; }
+      finally { submit.disabled = false; }
+    };
+    form.addEventListener('input', () => { conflict = null; feedback.textContent = ''; submit.textContent = T('review_save'); });
+    form.append(submit, feedback); container.replaceChildren(form); term.focus();
+  }
+  function showRegionDetails(page, issue) {
+    originalRegion = null; synchronize(); reviewDetails.replaceChildren();
+    const report = reportsByPage.get(page);
+    if (!issue.regionId || !report) {
+      if (issue.translatedText) reviewButton(reviewDetails, 'review_full', event => revealFullText(issue.translatedText, event.currentTarget));
+      return;
+    }
+    const regionId = issue.regionId, payload = regionPayload(page, regionId);
+    const base = (page.translations || []).find(region => region.regionId === regionId);
+    const translation = page.edits?.[regionId] || base?.translatedText || issue.translatedText || '';
+    const model = document.createElement('div'), feedback = document.createElement('div');
+    model.textContent = `${job.config.provider} / ${job.config.model}`;
+    feedback.setAttribute('role', 'status');
+    const editorLabel = document.createElement('label'), editor = document.createElement('textarea');
+    editorLabel.textContent = T('review_translation'); editor.value = translation; editor.maxLength = 10000;
+    editorLabel.append(editor);
+    const glossary = document.createElement('div');
+    const run = async (button, task, refresh = true) => {
+      if (running || reviewDetails.dataset.busy) return;
+      reviewDetails.dataset.busy = '1'; button.disabled = true; feedback.textContent = '';
+      const activeJob = job, selected = selectedIssue;
+      try {
+        await task(activeJob);
+        if (refresh && activeJob === job && selectedIssue === selected && panel.isConnected && !checklist.hidden) {
+          renderChecklist();
+          showRegionDetails(page, { ...issue, translatedText: '' });
+          reviewDetails.querySelector?.('textarea')?.focus();
+        }
+      } catch (error) { feedback.textContent = error.message; }
+      finally { delete reviewDetails.dataset.busy; button.disabled = false; }
+    };
+    if (base?.sourceText) {
+      const source = document.createElement('p'); source.textContent = base.sourceText; reviewDetails.append(source);
+    }
+    reviewDetails.append(model);
+    if (translation) reviewButton(reviewDetails, 'review_full', event => revealFullText(translation, event.currentTarget));
+    if (layers.get(page.source)?.patches.has(regionId)) {
+      const toggle = reviewButton(reviewDetails, 'review_original', () => {
+        originalRegion = originalRegion ? null : { source: page.source, regionId };
+        toggle.setAttribute('aria-pressed', String(Boolean(originalRegion))); synchronize();
+      });
+      toggle.setAttribute('aria-pressed', 'false');
+    }
+    reviewDetails.append(editorLabel);
+    reviewButton(reviewDetails, 'review_save', event => run(event.currentTarget, async activeJob => {
+      page.edits = await request('ML_REGION_EDIT', { ...payload, text: editor.value }, null);
+      if (activeJob === job) await renderReviewedPage(page, report);
+    })).disabled = running;
+    if (Object.hasOwn(page.edits || {}, regionId)) reviewButton(reviewDetails, 'review_reset', event => run(event.currentTarget, async activeJob => {
+      page.edits = await request('ML_REGION_EDIT', { ...payload, text: null }, null);
+      if (activeJob === job) await renderReviewedPage(page, report);
+    })).disabled = running;
+    const region = report.regions.find(item => item.regionId === regionId);
+    if (region && !region.needsReview) reviewButton(reviewDetails, 'review_retry', event => run(event.currentTarget, async activeJob => {
+      let result;
+      try { result = await request('ML_RETRY_REGION', payload, null); }
+      catch (error) {
+        activeJob.providerCalls = (activeJob.providerCalls || 0) + (error.timing?.providerCalls || 0);
+        if (activeJob === job) { controls(); await save(null).catch(() => {}); }
+        throw error;
+      }
+      activeJob.providerCalls = (activeJob.providerCalls || 0) + (result.timing?.providerCalls || 0);
+      page.translations = [...(page.translations || []).filter(item => item.regionId !== regionId), ...result.regions];
+      if (activeJob === job) await renderReviewedPage(page, report);
+    })).disabled = running;
+    else {
+      const note = document.createElement('p'); note.textContent = T('review_crop_unavailable'); reviewDetails.append(note);
+    }
+    reviewButton(reviewDetails, 'review_glossary', event => run(event.currentTarget, () => glossaryEditor(glossary, base?.sourceText || '', editor.value), false)).disabled = running;
+    reviewDetails.append(glossary, feedback);
+  }
+  function renderChecklist() {
+    if (checklist.hidden) return;
+    checklist.replaceChildren();
+    const rows = document.createElement('ul'), reviewNotice = document.createElement('div');
+    reviewNotice.setAttribute('role', 'status');
+    const add = (text, detail, action) => {
+      const row = document.createElement('li'), target = document.createElement('button');
+      target.type = 'button';
+      target.textContent = text;
+      target.onclick = () => {
+        try { action(); }
+        catch (error) { reviewNotice.textContent = error.message; return; }
+        reviewNotice.textContent = '';
+      };
+      row.append(target);
+      if (detail) {
+        const note = document.createElement('span'); note.textContent = detail; row.append(note);
+      }
+      rows.append(row);
+    };
+    let count = 0;
+    const translated = document.createElement('label'), toggle = document.createElement('input');
+    toggle.type = 'checkbox'; toggle.checked = showTranslated;
+    toggle.onchange = () => { showTranslated = toggle.checked; renderChecklist(); checklist.querySelector?.('input')?.focus(); };
+    translated.append(toggle, document.createTextNode(T('review_show_translated')));
+    checklist.append(translated);
+    for (const [index, page] of (job?.pages || []).entries()) {
+      if (page.error) {
+        add(T('panel_image_error_line', { index: index + 1, error: page.error }), '', () => revealIssue(page));
+        count++;
+      }
+      for (const issue of page.issues || []) {
+        const y = Math.round(issue.textBox?.[1] || 0);
+        const reason = T(issueReasons.get(issue.reason) || 'panel_issue_unverified');
+        add(T('panel_issue_line', { index: index + 1, y, reason }), '', () => { revealIssue(page, issue); showRegionDetails(page, issue); });
+        count++;
+      }
+      if (showTranslated) for (const region of reportsByPage.get(page)?.regions || []) {
+        if (!layers.get(page.source)?.patches.has(region.regionId)) continue;
+        add(T('panel_issue_line', { index: index + 1, y: Math.round(region.textBox[1]), reason: T('review_translated') }), '',
+          () => { revealIssue(page, region); showRegionDetails(page, region); });
+        count++;
+      }
+    }
+    if (count) checklist.append(rows, reviewNotice);
+    else checklist.append(document.createTextNode(T('panel_no_issues')));
+  }
   function ensurePanel() {
     if (panel?.isConnected) return;
     panelCollapsed = false;
@@ -106,6 +336,8 @@
     panel.style.cssText = 'position:fixed!important;left:12px!important;top:12px!important;z-index:2147483646!important;width:340px!important;max-width:calc(100vw - 24px)!important';
     const shadow = panel.attachShadow({ mode: 'closed' }), style = document.createElement('style');
     style.textContent = ':host{all:initial}[hidden]{display:none!important}section{font:13px/1.5 system-ui,Arial;color:#eef2fa;background:linear-gradient(180deg,#1e2431,#161b25);border:1px solid #3a465e;border-radius:14px;padding:12px;box-shadow:0 8px 28px #0008}header{display:flex;align-items:center;gap:8px}header strong{font-size:14px;flex:1;letter-spacing:.2px}header span{color:#9ba8be;font-size:11px;font-variant-numeric:tabular-nums}.stages{display:flex;gap:6px;margin:10px 0 6px}.stage{flex:1;font-size:11px;color:#8d99ae;background:#202839;border:1px solid #33405a;border-radius:8px;padding:5px 4px;text-align:center;white-space:nowrap;overflow:hidden}.stage b{display:block;font-size:11px;font-variant-numeric:tabular-nums}.stage.done{color:#7fe0a8;border-color:#2f6b4c;background:#1c2f26}.stage.active{color:#fff;border-color:#6b9cff;background:#25324d;box-shadow:0 0 0 1px #6b9cff55}.bar{height:6px;border-radius:4px;background:#242d40;overflow:hidden;margin:2px 0 4px}.bar i{display:block;height:100%;border-radius:4px;background:linear-gradient(90deg,#6b9cff,#57d998);transition:width .3s}.meta{font-size:11px;color:#9ba8be;margin:2px 0 0;font-variant-numeric:tabular-nums}button{font:12px system-ui,Arial;margin:3px;padding:7px 10px;color:#eef2fa;background:#222836;border:1px solid #3c4b65;border-radius:8px;cursor:pointer}button:focus-visible,summary:focus-visible,a:focus-visible{outline:2px solid #6b9cff;outline-offset:2px}button:hover{background:#304366}button:disabled{opacity:.45;cursor:default}p{max-height:120px;overflow:auto;overflow-wrap:anywhere;white-space:pre-wrap;margin:10px 0;color:#c4cfe1}.log{font:11px/1.6 ui-monospace,Consolas,monospace;color:#a9b6cc;background:#141924;border:1px solid #2b3549;border-radius:8px;padding:8px;max-height:132px;overflow:auto;white-space:pre-wrap;margin:6px 0}.log time{color:#66748c}details{border-top:1px solid #303849;margin-top:8px;padding-top:8px}summary{cursor:pointer;color:#9fb9e4}';
+    style.textContent += '.checklist{max-height:min(32vh,180px);overflow:auto;margin:6px 0;color:#c4cfe1}.checklist ul{list-style:none;margin:0;padding:0}.checklist button{text-align:start;display:block;width:calc(100% - 6px);overflow-wrap:anywhere}.checklist li span{display:block;padding:0 8px 4px;white-space:pre-wrap;overflow-wrap:anywhere}';
+    style.textContent += '.review-details{max-height:min(35vh,260px);overflow:auto;color:#c4cfe1}.review-details label{display:block;margin:6px 0}.review-details input,.review-details textarea{box-sizing:border-box;width:100%;font:inherit;color:#eef2fa;background:#141924;border:1px solid #3c4b65;border-radius:5px;padding:6px}.review-details textarea{resize:vertical;min-height:64px}.review-text{box-sizing:border-box;width:min(620px,calc(100vw - 32px));max-height:80vh;padding:18px;background:#1e2431;color:#eef2fa;border:1px solid #3c4b65;border-radius:10px}.review-text p{max-height:60vh}.review-text::backdrop{background:#0008}section{max-height:calc(100vh - 48px);overflow:auto}';
     const section = document.createElement('section'), title = document.createElement('strong'); title.textContent = 'MangaLens';
     const header = document.createElement('header'); const fold = document.createElement('button'); fold.textContent = '−'; fold.setAttribute('aria-label', T('panel_collapse')); fold.setAttribute('aria-expanded', 'true');
     counterNode = document.createElement('span'); counterNode.textContent = T('panel_preparing'); header.append(title, counterNode, fold);
@@ -125,7 +357,8 @@
     actionLink.style.cssText = 'color:#b7ccff;margin:8px 0'; actionLink.hidden = true; section.append(actionLink);
     const body = document.createElement('div'); section.append(body);
     const button = (text, action, parent = body) => { const b = document.createElement('button'); b.textContent = text; b.onclick = () => Promise.resolve().then(action).catch(e => status(e.message)); parent.append(b); return b; };
-    pauseButton = button(T('panel_pause'), pause); resumeButton = button(T('panel_resume'), () => start({ resume: true })); retryButton = button(T('retry_failures'), () => start({ resume: true, retry: true }));
+    pauseButton = button(T('panel_pause'), pause); resumeButton = button(T('panel_resume'), () => start({ resume: true }));
+    retryButton = button(T('retry_failures'), () => start({ resume: true, retry: true, retryUnreadable: true }));
     const stream = document.createElement('details'), streamSummary = document.createElement('summary'); streamSummary.textContent = T('panel_live');
     logNode = document.createElement('div'); logNode.className = 'log'; logNode.textContent = T('panel_no_events');
     stream.append(streamSummary, logNode); body.append(stream);
@@ -133,29 +366,47 @@
     fold.onclick = () => { body.hidden = !body.hidden; panelCollapsed = body.hidden; controls(); fold.textContent = body.hidden ? '+' : '−'; fold.setAttribute('aria-expanded', String(!body.hidden)); fold.setAttribute('aria-label', body.hidden ? T('panel_expand') : T('panel_collapse')); };
     button(T('panel_toggle_original'), () => { original = !original; synchronize(); }, tools);
     button(T('panel_toggle_boxes'), () => { boxes = !boxes; synchronize(); }, tools);
-    button(T('panel_checklist'), () => { status((job?.pages || []).flatMap((p, index) => [
-      p.timing ? T('panel_timing_line', { index: index + 1, scan: ((p.timing.totalMs || 0) / 1000).toFixed(2), card: ((p.timing.renderMs || 0) / 1000).toFixed(2) }) : '',
-      p.error ? T('panel_image_error_line', { index: index + 1, error: p.error }) : '',
-      ...(p.issues || []).map(issue => T('panel_issue_line', { index: index + 1, y: Math.round(issue.textBox[1]), reason: issue.reason === 'invalid_translation_result' ? T('panel_issue_invalid_format') : issue.reason }) + (issue.translatedText ? '\n' + issue.translatedText : ''))
-    ]).filter(Boolean).join('\n') || T('panel_no_issues')); }, tools);
+    checklistButton = button(T('panel_checklist'), () => {
+      checklist.hidden = !checklist.hidden;
+      reviewDetails.hidden = checklist.hidden;
+      if (checklist.hidden) { originalRegion = null; reviewDetails.replaceChildren(); synchronize(); }
+      checklistButton.setAttribute('aria-expanded', String(!checklist.hidden));
+      renderChecklist();
+    }, tools);
+    checklistButton.setAttribute('aria-expanded', 'false');
+    checklistButton.setAttribute('aria-controls', 'mangalens-checklist');
+    checklist = document.createElement('div'); checklist.id = 'mangalens-checklist'; checklist.className = 'checklist'; checklist.hidden = true; tools.append(checklist);
+    reviewDetails = document.createElement('div'); reviewDetails.className = 'review-details'; reviewDetails.hidden = true; tools.append(reviewDetails);
+    const diagnostics = document.createElement('p');
+    diagnostics.hidden = true;
     button(T('panel_diag'), async () => {
       const groups = job?.metrics?.groups || [], summary = {
         model: job?.config?.model, provider: job?.config?.provider, providerCalls: job?.providerCalls || 0,
         issueReasons: {}, failedGroups: {}, elapsedMs: (job?.elapsedMs || 0) + (segmentClock ? performance.now() - segmentClock : 0),
         images: job?.pages?.length || 0, cards: job?.pages?.reduce((n,p)=>n+(p.translated||0),0) || 0,
+        imageTimings: (job?.pages || []).flatMap((p, i) => p.timing ? [{ image: i + 1, ...p.timing }] : []),
         errors: (job?.pages || []).map((p,index)=>p.error ? {image:index+1,message:p.error} : null).filter(Boolean),
         groups: groups.map(g=>({groupId:g.groupId,regions:g.regions || g.regionCount,queueMs:g.queueMs,providerMs:g.providerMs,wallMs:g.wallMs,concurrency:g.concurrency,cached:g.cached,failed:g.failed,code:g.code}))
       };
       for (const p of job?.pages || []) for (const issue of p.issues || []) summary.issueReasons[issue.reason || T('panel_unknown')] = (summary.issueReasons[issue.reason || T('panel_unknown')] || 0) + 1;
       for (const g of groups) if (g.failed) summary.failedGroups[g.code || T('panel_unknown')] = (summary.failedGroups[g.code || T('panel_unknown')] || 0) + 1;
-      const text = JSON.stringify(summary, null, 2); status(text);
+      const text = JSON.stringify(summary, null, 2); diagnostics.textContent = text; diagnostics.hidden = false;
       try { await navigator.clipboard.writeText(text); } catch { /* Summary remains selectable in the panel. */ }
     }, tools);
-    button('Kapat', () => { pause(); panel.remove(); for (const entry of layers.values()) entry.root.remove(); layers.clear(); }, tools);
+    tools.append(diagnostics);
+    button(T('panel_close'), () => {
+      if (running || showingBlock) pause();
+      panel.remove();
+      selectedIssue = null;
+      originalRegion = null;
+      for (const entry of layers.values()) entry.root.remove();
+      layers.clear();
+    }, tools);
     shadow.append(style, section); document.documentElement.append(panel);
   }
-  async function save(signal = controller?.signal) { if (job) { job.updatedAt = Date.now(); const snapshot = structuredClone(job); snapshot.pages?.forEach(p => { delete p.translations; }); const task = saveChain.catch(() => {}).then(() => request('ML_JOB_SAVE', { job: snapshot }, signal)); saveChain = task; await task; } }
+  async function save(signal = controller?.signal) { if (job) { job.updatedAt = Date.now(); const snapshot = structuredClone(job); snapshot.pages?.forEach(p => { delete p.translations; delete p.edits; }); const task = saveChain.catch(() => {}).then(() => request('ML_JOB_SAVE', { job: snapshot }, signal)); saveChain = task; await task; } }
   function pause() {
+    clearBlockNotice();
     logEvent(T('panel_paused_log'));
     if (job && segmentClock) { job.elapsedMs = (job.elapsedMs || 0) + performance.now() - segmentClock; segmentClock = 0; }
     paused = true; epoch++; resumePending = null; controller?.abort();
@@ -169,30 +420,63 @@
       (img.naturalWidth >= 400 || img.getBoundingClientRect().width >= 350) &&
       (img.naturalHeight >= 300 || img.getBoundingClientRect().height >= 300));
   }
-  async function discover(token) {
-    const initial = { x: scrollX, y: scrollY }; let lastHeight = 0, stable = 0;
-    try {
-      // Bounded lazy-load scan. Never navigate to another chapter or click site controls.
-      for (let step = 0; step < 120; step++) {
-        alive(token);
-        const height = document.documentElement.scrollHeight;
-        const atBottom = scrollY + innerHeight >= height - 4;
-        if (atBottom) { stable = height === lastHeight ? stable + 1 : 0; if (stable >= 3) break; }
-        lastHeight = height; window.scrollBy(0, Math.max(300, innerHeight * .8));
-        // Allow lazy loaders to observe every viewport; retain bottom settling.
-        await new Promise(resolve => setTimeout(resolve, atBottom ? 160 : 40));
-      }
-      const images = candidates(), seen = new Set(), list = [];
+  function viewportAnchor(images) {
+    const ranked = images.map(img => {
+      const bounds = img.getBoundingClientRect();
+      const width = Math.max(0, Math.min(bounds.right, innerWidth) - Math.max(bounds.left, 0));
+      const height = Math.max(0, Math.min(bounds.bottom, innerHeight) - Math.max(bounds.top, 0));
+      return { img, area: width * height };
+    }).filter(entry => entry.area > 0).sort((a, b) => b.area - a.area);
+    if (!ranked.length) throw new Error(T('panel_no_manga_images'));
+    if (ranked[1]?.area >= ranked[0].area * .99) throw new Error(T('panel_scope_ambiguous'));
+    return ranked[0].img;
+  }
+  async function discover(token, scope) {
+    const initial = { left: scrollX, top: scrollY, behavior: 'instant' };
+    const chapter = location.href.split('#')[0];
+    const anchor = scope === 'all' ? null : viewportAnchor(candidates());
+    const anchorTop = anchor ? anchor.getBoundingClientRect().top + scrollY : 0;
+    let lastHeight = 0, stable = 0, partial = false;
+    const found = new Map();
+    const collect = images => {
       for (const img of images) {
-        alive(token);
-        if (!img.complete) await Promise.race([img.decode().catch(() => {}), new Promise(resolve => setTimeout(resolve, 3000))]);
         const source = img.currentSrc || img.src;
-        if (!/^https?:/.test(source) || seen.has(source)) continue;
-        seen.add(source); list.push({ source, state: 'queued' });
+        if (!/^https?:/.test(source || '')) continue;
+        if (!found.has(source)) found.set(source, new Set());
+        found.get(source).add(img);
       }
-      if (!list.length) throw new Error(T('panel_no_manga_images'));
-      return list;
-    } finally { window.scrollTo(initial.x, initial.y); }
+    };
+    if (scope === 'current') {
+      let timer;
+      try { if (!anchor.complete) await Promise.race([anchor.decode().catch(() => {}), new Promise(resolve => { timer = setTimeout(resolve, 3000); })]); }
+      finally { clearTimeout(timer); }
+      alive(token);
+      if (location.href.split('#')[0] !== chapter) throw new Error(T('panel_image_changed'));
+      collect([anchor]);
+    } else {
+      try {
+        if (scope === 'all' && initial.top !== 0) window.scrollTo({ ...initial, top: 0 });
+        // Bounded lazy-load scan. Stay on this chapter and allow images to settle.
+        for (let step = 0; step < 120; step++) {
+          alive(token);
+          if (location.href.split('#')[0] !== chapter) throw new Error(T('panel_image_changed'));
+          const images = candidates();
+          const startIndex = anchor ? images.indexOf(anchor) : 0;
+          collect(startIndex >= 0 ? images.slice(startIndex) : images.filter(img => img.getBoundingClientRect().top + scrollY >= anchorTop));
+          const height = document.documentElement.scrollHeight;
+          const atBottom = scrollY + innerHeight >= height - 4;
+          stable = atBottom && height === lastHeight ? stable + 1 : 0;
+          if (stable >= 3) break;
+          lastHeight = height;
+          if (!atBottom) window.scrollBy({ top: Math.max(300, innerHeight * .8), behavior: 'instant' });
+          await new Promise(resolve => setTimeout(resolve, atBottom ? 160 : 40));
+        }
+        partial = stable < 3;
+      } finally { if (location.href.split('#')[0] === chapter) window.scrollTo(initial); }
+    }
+    if (!found.size) throw new Error(T('panel_no_manga_images'));
+    return { pages: [...found.keys()].map(source => ({ source, state: 'queued' })),
+      discovery: { imageCount: [...found.values()].reduce((n, images) => n + images.size, 0), partial } };
   }
   function elementFor(source) { return [...document.images].find(img => (img.currentSrc || img.src) === source); }
   function synchronize() {
@@ -227,7 +511,12 @@
       entry.root.hidden = original;
       entry.root.style.cssText = `position:absolute!important;pointer-events:none!important;z-index:2147483000!important;overflow:hidden!important;left:${r.left + scrollX + insetLeft}px!important;top:${r.top + scrollY + insetTop}px!important;width:${cw}px!important;height:${ch}px!important;`;
       entry.inner.style.cssText = `position:absolute;left:${px}px;top:${py}px;width:${width}px;height:${height}px`;
-      for (const marker of entry.markers) marker.hidden = !boxes;
+      for (const [id, patch] of entry.patches) patch.hidden = originalRegion?.source === source && originalRegion.regionId === id;
+      for (const [id, marker] of entry.markers) {
+        const selected = selectedIssue?.source === source && selectedIssue.regionId === id;
+        marker.hidden = !boxes && !selected;
+        marker.style.outline = selected ? '2px solid #ff9b40' : '';
+      }
     }
   }
   function draw(source, report, result) {
@@ -235,27 +524,30 @@
     const root = document.createElement('div'); root.dataset.mangalensUi = 'layer';
     const shadow = root.attachShadow({ mode: 'closed' }), inner = document.createElement('div'); shadow.append(inner);
     const position = (el, b) => { el.style.cssText = `position:absolute;left:${b[0] / report.width * 100}%;top:${b[1] / report.height * 100}%;width:${(b[2] - b[0]) / report.width * 100}%;height:${(b[3] - b[1]) / report.height * 100}%;box-sizing:border-box;`; };
+    const patches = new Map();
     for (const patch of result.patches) {
       const image = document.createElement('img'); image.src = patch.dataUrl; image.alt = ''; image.dataset.mlPagePatch = '1'; position(image, patch.box); inner.append(image);
+      patches.set(patch.regionId, image);
     }
-    const markers = [];
+    const markers = new Map();
     for (const region of report.regions) {
       const el = document.createElement('div'); position(el, region.textBox);
       el.style.border = `1px solid ${result.issues.some(i => i.regionId === region.regionId) ? '#ff9b40' : '#57d998'}`;
-      inner.append(el); markers.push(el);
+      inner.append(el); markers.set(region.regionId, el);
     }
     document.documentElement.append(root);
-    layers.set(source, { root, inner, markers, width: report.width, height: report.height }); synchronize();
+    layers.set(source, { root, inner, markers, patches, width: report.width, height: report.height }); synchronize();
   }
-  async function processChapter(token, retry) {
-    const reports = new Map(), pending = new Set(), rendering = new Map(), seenRegions = new Set();
+  async function processChapter(token, retry, retryUnreadable) {
+    const reports = reportsByPage, pending = new Set(), rendering = new Map(), seenRegions = new Set();
+    reports.clear();
     const caps = job.config.batching || { maxRegions: job.config.provider === 'openrouter' ? 12 : 6 };
     let buffer = [], bytes = 65536, stopError, detecting;
     job.metrics ||= { groups: [] };
     const renderItem = item => {
       const work = (rendering.get(item) || Promise.resolve()).catch(() => {}).then(async () => {
         alive(token); const report = reports.get(item); if (!report) return;
-        const translations = item.translations || [];
+        const translations = effectiveTranslations(item);
         const result = await request('ML_RENDER', { source: item.source, report, translations, minFont: 12, style: 'card' }); alive(token);
         if (!elementFor(item.source)) throw new Error(T('panel_source_removed'));
         draw(item.source, report, result);
@@ -263,7 +555,7 @@
         if (!report.regions.length) result.issues.push({ regionId: null, textBox: [0, 0, report.width, report.height], reason: 'no_text_detected' });
         item.translated = result.patches.length; item.issues = result.issues;
         item.timing.renderMs = (item.timing.renderMs || 0) + (result.timing?.renderMs || 0);
-        const eligible = report.regions.filter(r => r.crop && !r.needsReview);
+        const eligible = report.regions.filter(r => !r.needsReview && (r.bubbleId || r.kind === 'text_free'));
         if (!item.error) item.state = eligible.every(r => translations.some(t => t.regionId === r.regionId)) ? (result.issues.length ? 'review' : 'done') : 'translating';
         await save();
       }); rendering.set(item, work); return work;
@@ -277,21 +569,14 @@
       const affectedItems = () => job.pages.filter(p => imageIds.has(p.imageId) && reports.has(p));
       const started = performance.now();
       const operation = (async () => {
+        let result;
         try {
-          const result = await request('ML_TRANSLATE', { jobId: job.id, config: job.config, regions: group, context: job.fixedContext || [], retry }); alive(token);
-          if (!result.cached) job.providerCalls = (job.providerCalls || 0) + 1;
-          logEvent(result.cached ? T('panel_group_cached', { n: group.length }) : T('panel_group_done', { n: group.length, seconds: ((result.timing?.providerMs || 0) / 1000).toFixed(1) }));
-          job.metrics.groups.push({ groupId: result.groupId, ...result.timing, wallMs: performance.now() - started, cached: !!result.cached });
-          for (const item of affectedItems()) {
-            const fresh = result.regions.filter(r => group.some(g => g.regionId === r.regionId && g.imageId === item.imageId));
-            const byId = new Map((item.translations || []).map(r => [r.regionId, r])); fresh.forEach(r => byId.set(r.regionId, r)); item.translations = [...byId.values()];
-            await renderItem(item); alive(token);
-          }
+          result = await request('ML_TRANSLATE', { jobId: job.id, config: job.config, regions: group, context: job.fixedContext || [], retry, retryUnreadable }); alive(token);
         } catch (error) {
           if (error.name === 'AbortError') return;
           alive(token);
           job.metrics.groups.push({ ...error.timing, failed: true, code: error.code, wallMs: performance.now() - started, regionCount: group.length });
-          if (!error.timing?.notSent) job.providerCalls = (job.providerCalls || 0) + 1;
+          job.providerCalls = (job.providerCalls || 0) + (error.timing?.providerCalls || 0);
           logEvent(T('panel_group_error', { code: error.code || T('panel_unknown'), n: group.length }));
           for (const item of affectedItems()) { item.state = 'error'; item.error = error.message; item.errorCode = error.code; }
           if (error.stopJob) {
@@ -299,72 +584,32 @@
             detecting?.abort();
           }
           await save();
+          return;
+        }
+        job.providerCalls = (job.providerCalls || 0) + (result.timing?.providerCalls || 0);
+        logEvent(result.cached ? T('panel_group_cached', { n: group.length }) : T('panel_group_done', { n: group.length, seconds: ((result.timing?.providerMs || 0) / 1000).toFixed(1) }));
+        job.metrics.groups.push({ groupId: result.groupId, ...result.timing, wallMs: performance.now() - started, cached: !!result.cached });
+        const imageByRegion = new Map(group.map(region => [region.regionId, region.imageId]));
+        const cachedIds = new Set(result.timing?.cachedRegionIds || []);
+        for (const item of affectedItems()) {
+          if (!result.cached && group.some(region => region.imageId === item.imageId && !cachedIds.has(region.regionId))) item.cacheComplete = false;
+          else item.cacheComplete ??= true;
+          const byId = new Map((item.translations || []).map(r => [r.regionId, r]));
+          for (const region of result.regions) if (imageByRegion.get(region.regionId) === item.imageId) byId.set(region.regionId, region);
+          item.translations = [...byId.values()];
+          try { await renderItem(item); alive(token); }
+          catch (error) {
+            alive(token);
+            item.state = 'error'; item.error = error.message; await save();
+          }
         }
       })();
       pending.add(operation); operation.finally(() => pending.delete(operation)).catch(() => {});
     };
-    const secondLook = async () => {
-      const lacking = [], have = new Set();
-      for (const item of job.pages) {
-        const report = reports.get(item);
-        if (!report) continue;
-        const byId = new Map((item.translations || []).map(r => [r.regionId, r]));
-        for (const region of report.regions.filter(r => r.crop && !r.needsReview && (r.bubbleId || r.kind === 'text_free'))) {
-          if (have.has(region.regionId)) continue;
-          const done = byId.get(region.regionId);
-          if (done && done.status === 'translated' && done.translatedText?.trim()) continue;
-          have.add(region.regionId);
-          lacking.push({ ...region, imageId: report.imageId });
-        }
-      }
-      if (!lacking.length) { logEvent(T('panel_second_look_clean')); return; }
-      logEvent(T('panel_second_look_resend', { n: lacking.length }));
-      let recovered = 0;
-      const pendingLook = new Set();
-      const sendLook = group => {
-        const operation = (async () => {
-          try {
-            const result = await request('ML_TRANSLATE', { jobId: job.id, config: job.config, regions: group, context: job.fixedContext || [], retry: true }); alive(token);
-            if (!result.cached) job.providerCalls = (job.providerCalls || 0) + 1;
-            const fresh = new Map(result.regions.filter(Boolean).map(r => [r.regionId, r]));
-            const imageIds = new Set(group.map(r => r.imageId));
-            for (const item of job.pages.filter(p => imageIds.has(p.imageId) && reports.has(p))) {
-              const byId = new Map((item.translations || []).map(r => [r.regionId, r]));
-              let changed = false;
-              for (const r of group.filter(g => g.imageId === item.imageId)) {
-                const t = fresh.get(r.regionId);
-                if (t && t.status === 'translated' && t.translatedText?.trim()) { byId.set(r.regionId, t); changed = true; recovered++; }
-              }
-              if (changed) { item.translations = [...byId.values()]; await renderItem(item); alive(token); }
-            }
-            job.metrics.groups.push({ groupId: result.groupId, ...result.timing, secondLook: true, cached: !!result.cached });
-            await save();
-          } catch (error) {
-            if (error.name === 'AbortError') return;
-            alive(token);
-            job.metrics.groups.push({ ...error.timing, failed: true, secondLook: true, code: error.code, regionCount: group.length });
-            logEvent(T('panel_second_look_fail', { code: error.code || T('panel_unknown'), n: group.length }));
-          }
-        })();
-        pendingLook.add(operation); operation.finally(() => pendingLook.delete(operation)).catch(() => {});
-      };
-      let lookBuffer = [], lookBytes = 65536;
-      for (const region of lacking) {
-        alive(token); if (stopError) break;
-        const size = new TextEncoder().encode(JSON.stringify(region)).length + 1024;
-        if (lookBuffer.length && (lookBuffer.length >= 3 || lookBytes + size > 8 * 1024 * 1024)) { sendLook(lookBuffer); lookBuffer = []; lookBytes = 65536; }
-        if (stopError) break; lookBuffer.push(region); lookBytes += size;
-      }
-      if (!stopError && lookBuffer.length) sendLook(lookBuffer);
-      while (pendingLook.size) { await Promise.race(pendingLook); alive(token); if (stopError) break; }
-      await Promise.allSettled([...pendingLook]); alive(token);
-      await Promise.allSettled([...rendering.values()]); alive(token);
-      logEvent(T('panel_second_look_done', { recovered, total: lacking.length }));
-    };
     for (const item of job.pages) {
       alive(token); if (stopError) break;
       if (item.state === 'error' && !retry) continue;
-      delete item.error; delete item.errorCode; item.state = 'detecting'; await save(); alive(token);
+        delete item.error; delete item.errorCode; delete item.cacheComplete; item.state = 'detecting'; await save(); alive(token);
       if (stopError) { item.state = 'queued'; break; }
       status(`Yerel tarama ${job.pages.indexOf(item) + 1}/${job.pages.length} · ${pending.size} grup bekleniyor · ${job.pages.reduce((n,p) => n + (p.translated || 0),0)} kart`);
       try {
@@ -382,15 +627,23 @@
         alive(token);
         const image = elementFor(item.source);
         if (!image || image.naturalWidth !== report.width || image.naturalHeight !== report.height) throw new Error(T('panel_image_changed'));
-        reports.set(item, report); item.imageId = report.imageId; item.regions = report.regions.length;
+        reports.set(item, { ...report, regions: report.regions.map(({ crop, ...region }) => region) });
+        if (item.imageId !== report.imageId) delete item.translations;
+        item.imageId = report.imageId; item.regions = report.regions.length;
+        const { edits, modelResults } = report.regions.some(region => region.regionId.startsWith(`${report.imageId}:`))
+          ? await request('ML_REGION_EDITS', regionPayload(item)) : { edits: {}, modelResults: [] };
+        alive(token);
+        item.edits = edits;
         item.timing = { ...report.timing, renderMs: 0 }; item.backend = report.backend;
         const sibling = job.pages.find(p => p !== item && p.imageId === report.imageId && p.translations?.length);
         item.translations ||= sibling ? [...sibling.translations] : [];
+        for (const region of modelResults) if (!item.translations.some(item => item.regionId === region.regionId)) item.translations.push(region);
         const eligible = report.regions.filter(r => r.crop && !r.needsReview && (r.bubbleId || r.kind === 'text_free'));
         item.state = 'translating';
-        if (!eligible.length || eligible.every(r => item.translations.some(t => t.regionId === r.regionId))) await renderItem(item);
+        if (!eligible.length || eligible.every(r => item.translations.some(t => t.regionId === r.regionId) || Object.hasOwn(item.edits, r.regionId))) await renderItem(item);
         for (const region of eligible) {
           alive(token); if (stopError) break;
+          if (Object.hasOwn(item.edits, region.regionId)) continue;
           if (seenRegions.has(region.regionId)) continue; seenRegions.add(region.regionId);
           const value = { ...region, imageId: report.imageId }, size = new TextEncoder().encode(JSON.stringify(value)).length + 1024;
           if (size + 65536 > 8 * 1024 * 1024) throw new Error(T('panel_crop_too_big'));
@@ -407,16 +660,22 @@
     if (!stopError) await dispatch();
     await Promise.allSettled([...pending]); alive(token);
     await Promise.allSettled([...rendering.values()]); alive(token);
-    if (!stopError) await secondLook();
     if (stopError) { job.state = 'blocked'; await save(); blockedStatus(stopError); return false; }
     return true;
   }
-  async function start({ resume = false, retry = false } = {}) {
+  async function start({ resume = false, retry = false, retryUnreadable = false, scope = 'all' } = {}) {
     ensurePanel();
+    if (!['all', 'current', 'remaining'].includes(scope)) scope = 'all';
     if (running) {
-      if (paused) { resumePending = { resume, retry }; status(T('panel_resume_pending')); }
+      if (paused) { resumePending = { resume, retry, retryUnreadable, scope }; status(T('panel_resume_pending')); }
       return;
     }
+    clearBlockNotice();
+    selectedIssue = null;
+    originalRegion = null;
+    checklist.hidden = true;
+    reviewDetails.hidden = true; reviewDetails.replaceChildren();
+    checklistButton.setAttribute('aria-expanded', 'false');
     running = true; paused = false; controller = new AbortController(); const token = ++epoch, segmentStarted = performance.now(); segmentClock = segmentStarted;
     if (!resume) { eventLog.length = 0; if (logNode) logNode.textContent = T('panel_no_events'); }
     try {
@@ -427,20 +686,24 @@
       if (resume && job) {
         const current = await request('ML_CONFIG');
         if (job.config.processingVersion !== current.processingVersion) throw new Error(T('panel_version_changed'));
-        if (job.blocked && !retry) { blockedStatus({ ...job.blocked, message: job.blocked.error }); return; }
+        if (job.blocked && !retry) {
+          job.state = 'blocked';
+          blockedStatus({ ...job.blocked, message: job.blocked.error });
+          return;
+        }
       }
       if (!resume || !job) {
         const config = await request('ML_CONFIG');
         status(T('panel_loading_images'));
-        const pages = await discover(token); alive(token);
-        job = { id: crypto.randomUUID(), url: location.href, config, pages, context: [], fixedContext: [], elapsedMs: 0, createdAt: Date.now(), state: 'running' };
+        const { pages, discovery } = await discover(token, scope); alive(token);
+        job = { id: crypto.randomUUID(), url: location.href, config, scope, pages, discovery, context: [], fixedContext: [], elapsedMs: 0, createdAt: Date.now(), state: 'running' };
       }
-      alive(token); delete job.blocked; job.state = 'running'; await save(); alive(token);
       job.id ||= crypto.randomUUID();
+      alive(token); delete job.blocked; job.state = 'running'; await save(); alive(token);
       logEvent(resume ? T('panel_resumed', { n: job.pages.length, model: job.config.model }) : T('panel_started', { n: job.pages.length, model: job.config.model }));
       const control=await request('ML_JOB_CONTROL', { jobId: job.id, paused: false, retry, config:job.config }); alive(token);
       if (control?.batching) { job.config.batching=control.batching; await save(); alive(token); }
-      if (!await processChapter(token, retry)) return;
+      if (!await processChapter(token, retry, retryUnreadable)) return;
       alive(token); job.state = 'finished'; await save(); alive(token);
       const done = job.pages.filter(p => p.state === 'done').length, review = job.pages.filter(p => p.state === 'review').length, errors = job.pages.filter(p => p.state === 'error').length;
       const cards = job.pages.reduce((n, p) => n + (p.translated || 0), 0), issues = job.pages.reduce((n, p) => n + (p.issues?.length || 0), 0);
@@ -454,6 +717,7 @@
       if (job && token === epoch && segmentClock) { job.elapsedMs = (job.elapsedMs || 0) + performance.now() - segmentClock; segmentClock = 0; await save(null).catch(() => {}); }
       running = false;
       controls();
+      if (panel.isConnected) renderChecklist();
       const next = resumePending; resumePending = null;
       if (next) start(next);
     }
@@ -465,6 +729,12 @@
   let scheduled = false;
   function schedule() { if (scheduled) return; scheduled = true; requestAnimationFrame(() => { scheduled = false; synchronize(); }); }
   window.addEventListener('scroll', schedule, { passive: true }); window.addEventListener('resize', schedule);
+  window.addEventListener('blur', () => {
+    if (!originalRegion) return;
+    originalRegion = null;
+    reviewDetails?.querySelector('[aria-pressed="true"]')?.setAttribute('aria-pressed', 'false');
+    synchronize();
+  });
   new MutationObserver(records => { if (records.some(record => !record.target.closest?.('[data-mangalens-ui]'))) schedule(); })
     .observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['src', 'srcset', 'class', 'style'] });
   new ResizeObserver(schedule).observe(document.documentElement);

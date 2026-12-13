@@ -1,18 +1,21 @@
 import { chromium } from 'playwright-core';
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import assert from 'node:assert/strict';
 if (!process.env.ML_TEST_PROFILE) throw new Error('Use an existing isolated synthetic profile with completed fixture cache');
 const source = JSON.parse(await readFile('.local/chapter-174/manifest.json', 'utf8')).pages[1].url;
 const url = 'https://asurascans.com/comics/revenge-of-the-iron-blooded-sword-hound-1bb35e56/chapter/174';
 const root = resolve('..');
+await mkdir('reports', { recursive: true });
 let browser;
 try {
   browser = await chromium.launchPersistentContext(process.env.ML_TEST_PROFILE, { executablePath: process.env.BRAVE_EXECUTABLE, headless: true,
     args: [`--disable-extensions-except=${root}`, `--load-extension=${root}`], ignoreDefaultArgs: ['--disable-extensions'], viewport: { width: 1280, height: 900 } });
   const worker = browser.serviceWorkers()[0] || await browser.waitForEvent('serviceworker');
   await worker.evaluate(async () => {
-    await chrome.storage.sync.set({ enabled: true, translationProvider: 'openrouter', openrouterModel: 'qwen/qwen3.8-flash', localDetector: 'standard' });
+    const settings = await chrome.storage.sync.get('translationProvider');
+    if (settings.translationProvider !== 'openrouter') throw new Error('The isolated cache must use OpenRouter');
+    await chrome.storage.sync.set({ enabled: true });
     const actual = fetch;
     globalThis.fetch = (url, options) => {
       if (String(url).includes('openrouter.ai/api') || String(url).includes(':generateContent')) throw new Error('Live provider calls disabled by user');
@@ -50,7 +53,7 @@ try {
     assert.ok(geometry.delta <= 1); assert.equal(geometry.layerHidden, false); alignment.push(geometry);
   }
   await page.screenshot({ path: 'reports/live-reader-smoke.png' });
-  const report = { url, source, browser: await browser.browser().version(), limitedToOneImage: true, otherImagesRemovedForTest: true,
+  const report = { url, source, browser: await page.evaluate(() => navigator.userAgent), limitedToOneImage: true, otherImagesRemovedForTest: true,
     alignment, state: job.pages[0].state, translated: job.pages[0].translated, issues: job.pages[0].issues.length,
     syntheticCachedTranslation: true, liveProviderCalls: false, fullChapterQualityMeasured: false };
   await writeFile('reports/live-reader-smoke.json', JSON.stringify(report, null, 2)); console.log(JSON.stringify(report));

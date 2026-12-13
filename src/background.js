@@ -38,6 +38,7 @@ let intervalMs = MIN_INTERVAL_MS;
 // v3: SW state persistence — lastFinishTime storage.session'da saklanir
 const RATE_STATE_KEY = 'ml_rate_state';
 const TRANSLATION_STATS_KEY = 'translationStats';
+let translationStatsWrites = Promise.resolve();
 
 async function loadRateState() {
   try {
@@ -86,6 +87,7 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 loadRateState();
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (typeof message?.type !== 'string') return;
 
   if (message.type === 'EXTRACT_BUBBLES') {
     handleExtract(message)
@@ -94,39 +96,35 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
-  // v3.1.4: content tarafindaki bekleme suresini kuyruk derinligine gore ayarlamak icin
-  if (message.type === 'GET_QUEUE_STATE') {
-    sendResponse({
-      queueDepth: requestQueue.length,
-      activeRequest: activeRequests > 0,
-      intervalMs: Math.max(MIN_INTERVAL_MS, intervalMs),
-    });
-    return false;
-  }
-
   if (message.type === 'CAPTURE_TAB') {
-    try {
-      // Gonderen sekmenin penceresini yakala (cok pencerede yanlis ekran riski).
-      const captureTarget = sender && sender.tab && typeof sender.tab.windowId === 'number'
-        ? chrome.tabs.captureVisibleTab(sender.tab.windowId)
-        : chrome.tabs.captureVisibleTab();
-      captureTarget
-        .then(dataUrl => sendResponse({ dataUrl }))
-        .catch(e => sendResponse({ dataUrl: null, error: e.message }));
-    } catch (e) {
-      sendResponse({ dataUrl: null, error: e.message });
-    }
+    captureSenderTab(sender)
+      .then(dataUrl => sendResponse({ dataUrl }))
+      .catch(() => sendResponse({ dataUrl: null, error: T('area_capture_failed') }));
     return true;
   }
 
-  // v2.5: API key test et
-  if (message.type === 'TEST_API_KEY') {
-    testApiKey(message.apiKey)
-      .then(r => sendResponse({ success: r.status === 'success', ...r }))
-      .catch(err => sendResponse({ success: false, status: err.status || 'error', message: err.message }));
-    return true;
-  }
 });
+
+async function captureSenderTab(sender) {
+  const { id, windowId } = sender?.tab || {};
+  if (!Number.isInteger(id) || !Number.isInteger(windowId) ||
+      sender.id !== chrome.runtime.id || sender.frameId !== 0) throw new Error('Invalid capture context');
+  let changed = false;
+  const onActivated = info => { if (info.windowId === windowId && info.tabId !== id) changed = true; };
+  const checkTab = async () => {
+    const tab = await chrome.tabs.get(id);
+    if (changed || !tab.active || tab.windowId !== windowId) throw new Error('Capture tab changed');
+  };
+  chrome.tabs.onActivated.addListener(onActivated);
+  try {
+    await checkTab();
+    const dataUrl = await chrome.tabs.captureVisibleTab(windowId);
+    await checkTab();
+    return dataUrl;
+  } finally {
+    chrome.tabs.onActivated.removeListener(onActivated);
+  }
+}
 
 // v2.7: Structured prompt — JSON schema, "balloons" wrapper, explicit requirements
 const BASE_PROMPT = 'You are analyzing a manga/comic image.\n' +
@@ -158,7 +156,7 @@ function buildTranslationPrompt(translationMode, alternativeAttempt) {
     'Translate independently with strong awareness of character voice, emotion, scene context, and conversational flow.',
     'Translate independently into concise, fluent Turkish that reads naturally inside a manga speech bubble.',
   ];
-  const attempt = Math.max(1, Number(alternativeAttempt) || 1);
+  const attempt = Number.isSafeInteger(alternativeAttempt) && alternativeAttempt > 0 ? alternativeAttempt : 1;
   const strategy = strategies[(attempt - 1) % strategies.length];
   return BASE_PROMPT + '\n\nALTERNATIVE TRANSLATION MODE:\n' +
     '- Re-read the source text from the image independently.\n' +
@@ -168,16 +166,21 @@ function buildTranslationPrompt(translationMode, alternativeAttempt) {
 }
 
 async function handleExtract({ dataUrl, w, h, translationMode, alternativeAttempt }) {
-  if (!dataUrl) throw new Error('dataUrl eksik');
+  if (typeof dataUrl !== 'string' || !/^data:image\/(?:png|jpeg|webp);base64,[a-z0-9+/]+={0,2}$/i.test(dataUrl) ||
+      !Number.isSafeInteger(w) || w <= 0 || !Number.isSafeInteger(h) || h <= 0) {
+    throw new Error(T('area_capture_failed'));
+  }
 
   if (typeof MLProviders !== 'undefined') {
     const config = await mlConfig(), started = Date.now();
+    let model = config.model;
     const prompt = buildTranslationPrompt(translationMode, alternativeAttempt) + '\n' + MLProviders.style(config) +
       '\nRead the complete selected crop. Image dimensions: ' + w + 'x' + h;
-    const raw = await mlEnqueue(config, () => mlProviderCall(config, prompt, [{ dataUrl }]));
+    const raw = await mlEnqueue(config, () => mlProviderCall(config, prompt, [{ dataUrl }], undefined, undefined, actual => { model = actual; }));
     const bubbles = parseBubbleArray(raw, w, h);
-    if (bubbles.length) await incrementTranslationStats();
-    return { bubbles, model: config.model, modelLabel: config.model, provider: config.provider, fallbackUsed: false, elapsedMs: Date.now() - started };
+    if (bubbles.length) await incrementTranslationStats().catch(() => {});
+    const modelLabel = MLProviders.catalog[config.provider].find(([id]) => id === model)?.[1] || model;
+    return { bubbles, model, modelLabel, provider: config.provider, fallbackUsed: model !== config.model, elapsedMs: Date.now() - started };
   }
 
   // v2.5: aktif API key'i storage'dan al
@@ -198,7 +201,7 @@ async function handleExtract({ dataUrl, w, h, translationMode, alternativeAttemp
   const bubbles = result.value;
 
   if (bubbles && bubbles.length > 0) {
-    await incrementTranslationStats();
+    await incrementTranslationStats().catch(() => {});
   }
   return {
     bubbles: bubbles || [],
@@ -225,30 +228,24 @@ function getDayBucket(date = new Date()) {
   return `${y}-${m}-${d}`;
 }
 
-async function incrementTranslationStats() {
+function incrementTranslationStats() {
+  const write = translationStatsWrites.then(writeTranslationStats);
+  translationStatsWrites = write.catch(() => {});
+  return write;
+}
+
+async function writeTranslationStats() {
   const now = new Date();
   const minuteBucket = getMinuteBucket(now);
   const dayBucket = getDayBucket(now);
   const data = await chrome.storage.local.get([TRANSLATION_STATS_KEY]);
-  const stats = data[TRANSLATION_STATS_KEY] || {
-    minute: { bucket: minuteBucket, count: 0 },
-    day: { bucket: dayBucket, count: 0 },
-    lifetime: { count: 0 },
+  const previous = data[TRANSLATION_STATS_KEY];
+  const increment = count => (Number.isSafeInteger(count) && count >= 0 ? count : 0) + 1;
+  const stats = {
+    minute: { bucket: minuteBucket, count: increment(previous?.minute?.bucket === minuteBucket ? previous.minute.count : 0) },
+    day: { bucket: dayBucket, count: increment(previous?.day?.bucket === dayBucket ? previous.day.count : 0) },
+    lifetime: { count: increment(previous?.lifetime?.count) },
   };
-
-  if (!stats.minute || stats.minute.bucket !== minuteBucket) {
-    stats.minute = { bucket: minuteBucket, count: 0 };
-  }
-  if (!stats.day || stats.day.bucket !== dayBucket) {
-    stats.day = { bucket: dayBucket, count: 0 };
-  }
-  if (!stats.lifetime) {
-    stats.lifetime = { count: 0 };
-  }
-
-  stats.minute.count += 1;
-  stats.day.count += 1;
-  stats.lifetime.count += 1;
 
   await chrome.storage.local.set({ [TRANSLATION_STATS_KEY]: stats });
   return stats;
@@ -293,18 +290,24 @@ async function callGemini({ apiKey, model, prompt, imageBase64, responseMimeType
     },
   };
 
-  const url = GEMINI_BASE + '/' + normalizedModel + ':generateContent?key=' + apiKey;
+  const url = GEMINI_BASE + '/' + normalizedModel + ':generateContent';
 
   const ctrl = new AbortController();
   const tid = setTimeout(() => ctrl.abort(), REQUEST_TIMEOUT);
 
-  let res;
+  let res, json;
   try {
     res = await fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
       body: JSON.stringify(body),
       signal: ctrl.signal,
+      credentials: 'omit',
+      redirect: 'error',
+    });
+    json = await res.json().catch(error => {
+      if (res.ok || error.name === 'AbortError') throw error;
+      return {};
     });
   } catch (e) {
     throw normalizeFetchError(e);
@@ -313,14 +316,12 @@ async function callGemini({ apiKey, model, prompt, imageBase64, responseMimeType
   }
 
   if (!res.ok) {
-    const errBody = await res.json().catch(() => ({}));
-    console.warn('[MangaLens-bg] Gemini HTTP', res.status, JSON.stringify(errBody).slice(0, 300));
-    throw normalizeGeminiError(res.status, errBody);
+    const error = normalizeGeminiError(res.status, json);
+    error.message = error.message.replaceAll(apiKey, '[redacted]');
+    throw error;
   }
 
   // v2.7: Parse response
-  const json = await res.json();
-
   const candidates = json?.candidates || [];
   if (candidates.length === 0) {
     const blockReason = json?.promptFeedback?.blockReason;
@@ -451,70 +452,22 @@ async function executeWithModelFallback(selectedModel, operation) {
   throw error;
 }
 
-/**
- * v2.5: API key test et. Kisa "Reply with OK only." promptu, JSON yok.
- */
-async function testApiKey(apiKey) {
-  if (typeof MLProviders !== 'undefined') {
-    const model = await getSelectedGeminiModel();
-    try {
-      await mlProviderCall({ provider: 'gemini', model }, 'Return JSON {"ok":true}.', [], apiKey);
-      return { status: 'success', model, fallbackUsed: false };
-    } catch (error) { return { status: 'error', model, fallbackUsed: false, message: error.message }; }
-  }
-  if (!apiKey) throw new Error('API key bos');
-  const selectedModel = await getSelectedGeminiModel();
-  try {
-    const result = await executeWithModelFallback(selectedModel, model =>
-      callGemini({ apiKey, model, prompt: 'Reply with OK only.' })
-    );
-    return {
-      status: 'success',
-      message: result.fallbackUsed ? 'API, ' + GEMINI_MODEL_LABELS[result.model] + ' yedek modeli ile calisiyor.' : 'API calisiyor.',
-      model: result.model,
-      fallbackUsed: result.fallbackUsed,
-    };
-  } catch (e) {
-    if (!e.status) e.status = 'error';
-    return {
-      status: e.status,
-      message: e.message,
-      model: null,
-      fallbackUsed: false,
-      fallbackAttempted: e.fallbackAttempted === true,
-    };
-  }
-}
-
 // v2.7: parseBubbleArray throws on empty/invalid input → nothing cached
 function parseBubbleArray(raw, w, h) {
-  if (!raw || !String(raw).trim()) {
-    throw new Error('parseBubbleArray: bos giris');
-  }
-
-  var s = String(raw)
-    .replace(/```(?:json)?\s*([\s\S]*?)```/g, '$1')  // markdown fences
-    .replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>/gi, '') // thinking
-    .trim();
-
-  // Try direct array format: [...]
-  var first = s.indexOf('[');
-  var last  = s.lastIndexOf(']');
-  if (first >= 0 && last > first) {
-    try {
-      var arr = JSON.parse(s.slice(first, last + 1));
-      if (Array.isArray(arr)) return validateBubbles(arr, w, h);
-    } catch (e) { /* fall through to object format */ }
-  }
-
-  // Try object format: {"balloons": [...]} veya {"texts": [...]}
+  const cleaned = String(raw ?? '').trim()
+    .replace(/^<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>\s*/i, '')
+    .replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+  let parsed;
   try {
-    var obj = JSON.parse(s);
-    if (Array.isArray(obj.balloons)) return validateBubbles(obj.balloons, w, h);
-    if (Array.isArray(obj.texts)) return validateBubbles(obj.texts, w, h);
-  } catch (e) { /* fall through */ }
-
-  throw new Error('parseBubbleArray: JSON array veya {balloons:[]} bulunamadi. raw=' + s.slice(0, 120));
+    parsed = JSON.parse(cleaned);
+  } catch {
+    throw new Error(T('err_invalid_result'));
+  }
+  const items = Array.isArray(parsed) ? parsed : parsed?.balloons ?? parsed?.texts;
+  if (!Array.isArray(items)) throw new Error(T('err_invalid_result'));
+  const bubbles = validateBubbles(items, w, h);
+  if (items.length && !bubbles.length) throw new Error(T('err_invalid_result'));
+  return bubbles;
 }
 
 // v2.7: Ortak bubble validation — her kaynaktan gelen bubble'i ayni mantikla dogrula
@@ -523,10 +476,10 @@ function validateBubbles(arr, w, h) {
   return arr
     .filter(it => it && typeof it === 'object')
     .map(it => {
-      var rawX = it.x || it.left || 0;
-      var rawY = it.y || it.top || 0;
-      var rawW = it.width || it.w || it.right - it.x || 0;
-      var rawH = it.height || it.h || it.bottom - it.y || 0;
+      const rawX = it.x ?? it.left;
+      const rawY = it.y ?? it.top;
+      const rawW = it.width ?? it.w ?? (it.right == null ? undefined : it.right - rawX);
+      const rawH = it.height ?? it.h ?? (it.bottom == null ? undefined : it.bottom - rawY);
       var fitted = fitBubbleBoxToImage(rawX, rawY, rawW, rawH, w, h);
       if (!fitted) {
         console.warn('[MangaLens-bg] balon atildi (goruntu disi koordinat):', rawX, rawY, rawW, rawH, 'limit:', w, h);
@@ -537,8 +490,8 @@ function validateBubbles(arr, w, h) {
           fitted.x, fitted.y, fitted.width, fitted.height, 'limit:', w, h);
       }
       return {
-        text: String(it.text || '').slice(0, 200).trim(),
-        translation: String(it.translation || '').slice(0, 200).trim(),
+        text: typeof it.text === 'string' ? it.text.trim() : '',
+        translation: typeof it.translation === 'string' ? it.translation.trim() : '',
         x: fitted.x, y: fitted.y, width: fitted.width, height: fitted.height,
       };
     })
@@ -551,8 +504,7 @@ function fitBubbleBoxToImage(rawX, rawY, rawW, rawH, imageW, imageH) {
   var bw0 = Number(rawW);
   var bh0 = Number(rawH);
   if (!Number.isFinite(x0) || !Number.isFinite(y0)) return null;
-  if (!Number.isFinite(bw0) || bw0 <= 0) bw0 = Math.max(1, imageW - x0);
-  if (!Number.isFinite(bh0) || bh0 <= 0) bh0 = Math.max(1, imageH - y0);
+  if (!Number.isFinite(bw0) || bw0 <= 0 || !Number.isFinite(bh0) || bh0 <= 0) return null;
 
   var right = x0 + bw0;
   var bottom = y0 + bh0;
@@ -560,15 +512,10 @@ function fitBubbleBoxToImage(rawX, rawY, rawW, rawH, imageW, imageH) {
   var overlapH = Math.min(bottom, imageH) - Math.max(y0, 0);
   if (overlapW <= 0 || overlapH <= 0) return null;
 
-  var width = clampInt(bw0, 1, imageW);
-  var height = clampInt(bh0, 1, imageH);
-  var x = Math.round(x0);
-  var y = Math.round(y0);
-
-  if (x < 0) x = 0;
-  if (y < 0) y = 0;
-  if (x + width > imageW) x = Math.max(0, imageW - width);
-  if (y + height > imageH) y = Math.max(0, imageH - height);
+  const x = clampInt(x0, 0, imageW - 1);
+  const y = clampInt(y0, 0, imageH - 1);
+  const width = clampInt(right, x + 1, imageW) - x;
+  const height = clampInt(bottom, y + 1, imageH) - y;
 
   return {
     x: x,

@@ -4,10 +4,10 @@ import { resolve } from 'node:path';
 import { startServer } from '../server.mjs';
 const executablePath = process.env.BRAVE_EXECUTABLE;
 if (!executablePath) throw new Error('Set BRAVE_EXECUTABLE to the installed Brave executable. An isolated temporary browser profile is used.');
-const server = await startServer(0), port = server.address().port;
-let browser;
 const reportName = process.env.REPORT_NAME ?? 'browser-smoke';
 if (!/^[a-z0-9-]+$/.test(reportName)) throw new Error('Invalid report name');
+const server = await startServer(0), port = server.address().port;
+let browser;
 try {
   browser = await chromium.launch({ executablePath, headless: true, args: ['--disable-extensions', '--no-first-run'] });
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 1.25 });
@@ -27,7 +27,6 @@ try {
   const sourcePage = Number(chapterOptions[Number(process.env.SOURCE_PAGE ?? 1)]?.value);
   if (!Number.isSafeInteger(sourcePage)) throw new Error('Requested chapter/source image not found');
   await page.evaluate(index => window.lab.loadPage(index), sourcePage);
-  await page.locator('#page').evaluate((element, value) => { element.value = String(value); }, sourcePage);
   const gpu = await page.evaluate(async () => {
     if (!navigator.gpu) return { available: false };
     const adapter = await navigator.gpu.requestAdapter();
@@ -55,10 +54,10 @@ try {
   });
   if (['width', 'height', 'x', 'y'].some(k => Math.abs(geometry.image[k] - geometry.overlay[k]) > 1)) throw new Error('Overlay/source geometry drift');
   await page.evaluate(() => { const r = window.lab.report?.regions[0]; if (r) { const img = document.querySelector('#image'); window.scrollTo(0, img.getBoundingClientRect().top + window.scrollY + r.textBox[1] * img.clientWidth / img.naturalWidth - 150); } });
+  await mkdir(resolve('reports'), { recursive: true });
   await page.screenshot({ path: resolve('reports', `${reportName}.png`) });
   const output = { date: new Date().toISOString(), browserVersion: browser.version(), executablePath, isolatedProfile: true, gpu,
     results, wallTimes, geometry, errors, consoleErrors, qualityMeasured: false, note: 'Inference and SVG alignment only; not full-page quality acceptance or extension integration.' };
-  await mkdir(resolve('reports'), { recursive: true });
   await writeFile(resolve('reports', `${reportName}.json`), JSON.stringify(output, null, 2));
   console.log(JSON.stringify(output, null, 2));
   if (errors.length) throw new Error('Browser page errors');

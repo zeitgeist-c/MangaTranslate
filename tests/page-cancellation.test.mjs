@@ -60,3 +60,28 @@ test('a failed GPU text run releases its session and falls back once to the iden
   const result = await context.prepare('https://fixture/image', new AbortController().signal, () => {}, 'fast');
   assert.equal(result.backend, 'wasm'); assert.deepEqual(backends, ['webgpu', 'wasm']); assert.equal(released, 1); assert.equal(runs, 2);
 });
+
+test('a reviewed crop is rebuilt only when its image bytes match and its region still exists', async () => {
+  const imageId = 'a'.repeat(64);
+  const region = { regionId: `${imageId}:fast-v6:r1` };
+  let fetches = 0, closes = 0, crops = 0, currentImageId = 'b'.repeat(64);
+  const context = vm.createContext({ AbortController, ort: { env: { wasm: {} } },
+    read: async () => ({ regions: [region] }),
+    chrome: { runtime: { getURL: x => x, onMessage: { addListener() {} } } }
+  });
+  vm.runInContext((await readFile(new URL('../src/page/offscreen.mjs', import.meta.url), 'utf8')).replace(/^import .*;\r?\n/gm, ''), context);
+  context.imageFromSource = async () => {
+    fetches++;
+    return { image: { close() { closes++; } }, imageId: currentImageId };
+  };
+  context.regionImage = async (_image, selected) => { assert.equal(selected, region); crops++; return 'synthetic-crop'; };
+  const crop = id => context.cropDetected('https://fixture/image', 'fast', imageId, id, new AbortController().signal);
+  assert.equal(await crop('missing-region'), null);
+  assert.equal(fetches, 0);
+  assert.equal(await crop(region.regionId), null);
+  assert.equal(crops, 0);
+  currentImageId = imageId;
+  assert.equal(await crop(region.regionId), 'synthetic-crop');
+  assert.equal(fetches, 2);
+  assert.equal(closes, 2);
+});

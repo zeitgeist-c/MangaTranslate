@@ -7,7 +7,7 @@ const sources = await Promise.all(['i18n.js','i18n-strings-all.js','providers.js
 const flush = async()=>{for(let i=0;i<8;i++) await new Promise(r=>setImmediate(r));};
 function fixture(cache=new Map(),initialStored={}) {
   const stored={...initialStored}, calls=[];
-  const context=vm.createContext({crypto:webcrypto,TextEncoder,TextDecoder,AbortController,setTimeout,clearTimeout,console,
+  const context=vm.createContext({crypto:webcrypto,TextEncoder,TextDecoder,AbortController,URL,setTimeout,clearTimeout,console,
     chrome:{runtime:{onMessage:{addListener(){}}},storage:{sync:{get:async()=>({contributorConsent:true})},local:{get:async key=>Array.isArray(key)?Object.fromEntries(key.map(k=>[k,stored[k]])):({[key]:stored[key]}),set:async x=>Object.assign(stored,x)}}},
     enqueueWithRateLimit:async fn=>fn(),incrementTranslationStats:async()=>{},fetch:async()=>{throw new Error('Real network forbidden');}});
   sources.forEach(s=>vm.runInContext(s,context));
@@ -50,6 +50,85 @@ test('cross-image batches associate reversed replies by identity and regrouped r
   assert.deepEqual(Array.from(first.regions,r=>r.regionId),rs.map(r=>r.regionId));assert.equal(f.calls.length,1);assert.equal(f.calls[0].config.maxOutputTokens,16384);
   const second=await f.context.mlTranslate(f.message([rs[1]]));assert.equal(second.cached,true);assert.equal(f.calls.length,1);
   const restarted=fixture(f.cache);await restarted.context.mlTranslate(restarted.message(rs));assert.equal(restarted.calls.length,0);
+});
+test('an explicit unreadable retry sends only the unreadable regions and preserves completed neighbours', async () => {
+  const f = fixture();
+  const left = f.region(1), right = f.region(2);
+  const normalProvider = f.context.mlProviderCall;
+  f.context.mlProviderCall = async (config, prompt, images) => JSON.stringify({
+    regions: [
+      { regionId: left.regionId, sourceText: 'Hello', translatedText: 'Merhaba', status: 'translated' },
+      { regionId: right.regionId, sourceText: '', translatedText: '', status: 'unreadable' },
+    ],
+  });
+  const message = f.message([left, right]);
+  await f.context.mlTranslate(message);
+  f.context.mlProviderCall = normalProvider;
+  assert.equal((await f.context.mlTranslate(message)).cached, true);
+  assert.equal(f.calls.length, 0);
+  const result = await f.context.mlTranslate({ ...message, retry: true, retryUnreadable: true });
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.calls[0].images.length, 1);
+  assert.equal(f.calls[0].images[0].regionId, right.regionId);
+  assert.deepEqual(Array.from(result.regions, region => region.status), ['translated', 'translated']);
+});
+function regionReview(f, region, tab = 1) {
+  const url = 'https://reader.test/series/chapter';
+  const source = 'https://reader.test/page.png';
+  const sender = { tab: { id: tab, url } };
+  const config = f.message([region]).config;
+  f.stored[`ml-page-job:${tab}:${url}`] = { id: 'job', config, pages: [{ source, imageId: region.imageId }] };
+  return (type, extra = {}) => f.context.mlReviewAction({
+    type, jobId: 'job', source, imageId: region.imageId, regionId: region.regionId, ...extra,
+  }, sender);
+}
+test('manual edits survive reload and restore the cached model result without provider sends', async () => {
+  const f = fixture(), region = f.region(1);
+  await f.context.mlTranslate(f.message([region]));
+  const review = regionReview(f, region);
+  await review('ML_REGION_EDIT', { text: 'Elle yazıldı' });
+  const restarted = fixture(f.cache), reopened = regionReview(restarted, region);
+  const stored = await reopened('ML_REGION_EDITS');
+  assert.equal(stored.edits[region.regionId], 'Elle yazıldı');
+  assert.equal(stored.modelResults[0].translatedText, 'Merhaba');
+  await assert.rejects(reopened('ML_REGION_EDIT', { jobId: 'other', text: 'Wrong job' }));
+  await reopened('ML_REGION_EDIT', { text: null });
+  assert.equal((await reopened('ML_REGION_EDITS')).edits[region.regionId], undefined);
+  assert.equal(restarted.calls.length, 0);
+});
+test('two tabs share one single-region provider attempt and an unreadable retry preserves the old result', async () => {
+  const f = fixture(), region = f.region(1);
+  await f.context.mlTranslate(f.message([region]));
+  const first = regionReview(f, region), second = regionReview(f, region, 2);
+  f.context.mlProviderCall = f.actualProviderCall;
+  const storage = f.context.mlOffscreen;
+  let count = 0, signalStarted, signalJoined, release, scopes = 0;
+  const started = new Promise(resolve => { signalStarted = resolve; });
+  const joinedLookup = new Promise(resolve => { signalJoined = resolve; });
+  const gate = new Promise(resolve => { release = resolve; });
+  const digest = f.context.mlDigest;
+  f.context.mlDigest = async value => {
+    const key = await digest(value);
+    if (value.url && value.config && ++scopes === 2) setImmediate(signalJoined);
+    return key;
+  };
+  f.context.mlOffscreen = (command, payload) => command === 'cropDetected' ? region.crop : storage(command, payload);
+  f.context.mlProviderAttempt = async (_config, _prompt, images, _key, _owner, onSend) => {
+    assert.equal(images.length, 1);
+    assert.equal(images[0].regionId, region.regionId);
+    onSend(); count++; signalStarted();
+    await gate;
+    return JSON.stringify({ regions: [{ regionId: region.regionId, sourceText: '', translatedText: '', status: 'unreadable' }] });
+  };
+  const primary = first('ML_RETRY_REGION');
+  await started;
+  const joined = second('ML_RETRY_REGION');
+  await joinedLookup;
+  release();
+  const results = await Promise.all([primary, joined]);
+  assert.equal(count, 1);
+  assert.deepEqual(results.map(result => result.timing.providerCalls), [1, 0]);
+  assert.ok(results.every(result => result.regions[0].translatedText === 'Merhaba'));
 });
 test('overlapping live batches reuse existing regions, including regrouping after a pause',async()=>{
   const f=fixture();let release, signalFirst, signalSecond, started=0;const actual=f.context.mlProviderCall;
@@ -226,16 +305,21 @@ test('a provider timeout temporarily shrinks later groups until one succeeds',as
 test('streaming groups use an idle watchdog with a doubled absolute deadline',async()=>{
   const hang=()=>{const f=fixture();f.context.mlKey=async()=>'synthetic';
     const timers=[];f.context.setTimeout=(fn,ms)=>{timers.push({fn,ms});return timers.length;};f.context.clearTimeout=()=>{};
-    f.context.fetch=async(url,options)=>new Promise((resolve,reject)=>options.signal.addEventListener('abort',()=>reject(new DOMException('aborted','AbortError'))));
-    return {f,timers};};
-  { const {f,timers}=hang();
+    let signalSent;
+    const sent = new Promise(resolve => { signalSent = resolve; });
+    f.context.fetch=async(url,options)=>new Promise((resolve,reject)=>{
+      options.signal.addEventListener('abort',()=>reject(new DOMException('aborted','AbortError')));
+      signalSent();
+    });
+    return {f,timers,sent};};
+  { const {f,timers,sent}=hang();
     const promise=f.actualProviderCall({provider:'openrouter',model:'openai/gpt-6-luna',maxOutputTokens:16384},'',[{regionId:'r',dataUrl:'data:image/png;base64,AAAA'}]);
-    await flush();assert.deepEqual(timers.map(t=>t.ms).sort((a,b)=>a-b),[90000,180000]);
+    await sent;assert.deepEqual(timers.map(t=>t.ms).sort((a,b)=>a-b),[90000,180000]);
     timers.find(t=>t.ms===180000).fn();
     await assert.rejects(promise,e=>e.code==='PROVIDER_TIMEOUT'&&e.message.includes('saniyede yanıt vermedi')); }
-  { const {f,timers}=hang();
+  { const {f,timers,sent}=hang();
     const promise=f.actualProviderCall({provider:'openrouter',model:'openai/gpt-6-luna',maxOutputTokens:16384},'',[{regionId:'r',dataUrl:'data:image/png;base64,AAAA'}]);
-    await flush();timers.find(t=>t.ms===90000).fn();
+    await sent;timers.find(t=>t.ms===90000).fn();
     await assert.rejects(promise,e=>e.code==='PROVIDER_TIMEOUT'&&e.message.includes('ilerlemedi')); }
 });
 test('stream reader reports activity per received chunk',async()=>{

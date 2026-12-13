@@ -37,7 +37,7 @@ Yazı tespiti yerelde çalışır. Yalnız seçtiğin kırpmalar seçtiğin sağ
 |---|---|
 | **Alan seç** | herhangi bir yazının üzerine kutu çiz, Türkçesi yerine gelsin |
 | **Oto çevir** | sayfanın yazı bloklarını bul, tek geçişte çevir |
-| **Tam bölüm** | okuyucu sayfasını tara, her balonu çevir, sonucu güvenli alana yerleştir |
+| **Bölüm taraması** | bu görselde, buradan bölüm sonuna kadar veya tüm bölümde bulunan alanları çevir |
 | **İki sağlayıcı** | Gemini (doğrudan) veya OpenRouter — sağlayıcı başına anahtar listesi |
 | **Anahtar rotasyonu** | istekler kayıtlı anahtarları sırayla gezer; 429 yiyen veya kotası dolan anahtar dinlenir, sıradaki kullanılır |
 | **Sağlayıcı yedekleme** | Gemini 429/503'te listedeki sonraki model otomatik denenir; diğer geçici hatalar yalnız sen açarsan zincirlenir |
@@ -62,11 +62,13 @@ Araç çubuğu popup'ı, 360 piksel geniş.
 **Çeviri modeli** — seçili sağlayıcının model listesi, etkin seçim işaretli. Altında anahtar özeti kaç anahtar kayıtlı olduğunu ve etkin olanın kullanılabilir olup olmadığını gösterir (`2 anahtar kayıtlı`).
 
 **Eylemler**
-- `Bölümün tamamını çevir` — tam bölüm yolu: sayfayı tara, her bloğu çevir, metni yerleştir.
+- `Çevir` — **Bu görsel**, **Buradan bölüm sonuna** veya **Tüm bölüm** kapsamını seç. Panel, tarama ilerlemesini, önbellekten gelenleri ve gönderilen sağlayıcı isteklerini gösterir.
 - `Alan Seç` — sayfada kutu çiz, yalnız onu çevir.
 - `Oto Çevir` — sayfanın yazı bloklarını otomatik bul ve çevir.
 
 Düğmelerin altındaki not bilerek orada: *"Tam bölüm önizleme · Belirsiz alanlar kontrol gerektirir."* Tam bölüm bir önizleme özelliğidir — güvenle tanımlanamayan yazı, üzerine boyanmak yerine kontrol etmen için bırakılır.
+
+Bölüm panelinde **Görünüm ve kontrol araçları → Kontrol listesi** üzerinden ilgili alana git. Tam metni açabilir, orijinali karşılaştırabilir, yalnız o alanı yeniden çevirebilir veya düzeltmeni yerel olarak kaydedebilirsin. Sığan kartları da incelemek için **Çevrilen alanları da göster** seçeneğini aç. Bir terimi etkin serinin sonraki taramalarında kullanmak için **Seri sözlüğüne ekle** düğmesini kullan.
 
 **Kullanım sayaçları** — dakika, bugün, toplam. Gerçekten gönderilen istekleri sayar; önbellek isabetleri ve atlanan bloklar sayıyı şişirmez.
 
@@ -81,7 +83,7 @@ Her sağlayıcı bağımsızdır: Gemini anahtarı OpenRouter altında asla gör
 
 ### 3. Ayarlar — API anahtarları
 
-![Ayarlar · API anahtarları](./docs/screenshots/03-ayarlar-anahtarlar.png)
+![Ayarlar · API anahtarları](./docs/screenshots/03-settings-keys.png)
 
 Sol çubukta üç bölüm: **API Anahtarları**, **Çeviri Tercihleri**, **Hakkında**.
 
@@ -95,7 +97,7 @@ API anahtarları altında sağlayıcı başına bir sekme, her birinin kendi ana
 
 ### 4. Ayarlar — Çeviri tercihleri
 
-![Ayarlar · Çeviri tercihleri](./docs/screenshots/04-ceviri-tercihleri.png)
+![Ayarlar · Çeviri tercihleri](./docs/screenshots/04-translation-preferences.png)
 
 **Okuma ve tarama**
 - **İçerik türü** — `Otomatik / bilinmiyor`, `Manga`, `Manhwa`, `Manhua`. Balonların nasıl görünmesi gerektiğini ayarlar.
@@ -114,7 +116,7 @@ API anahtarları altında sağlayıcı başına bir sekme, her birinin kendi ana
 
 ### 5. Ayarlar — Hakkında
 
-![Ayarlar · Hakkında](./docs/screenshots/05-hakkinda.png)
+![Ayarlar · Hakkında](./docs/screenshots/05-about.png)
 
 Sürüm, uzantının ne yaptığı ve tam bölümün bir önizleme olduğu, yazı kapsamının henüz insan etiketleriyle doğrulanmadığı notu.
 
@@ -130,7 +132,7 @@ Veri akışını da açıkça yazar:
 
 ## Kurulum
 
-Sürüm paketi: `release/MangaLensTR-3.9.11.zip`.
+Sürüm paketi: `release/MangaLensTR-3.10.0.zip`.
 
 Uzantı `dist/` klasöründen paketsiz yüklenir (canlı test kopyası):
 
@@ -175,7 +177,7 @@ Analitik yok, hesap yok, telemetri sunucusu yok. Tek dış trafik seçtiğin sa�
 Derleme adımı yok: uzantı düz HTML/CSS/JS olarak paketsiz yüklenir. Üzerinde çalışmak için:
 
 1. Klasörü yukarıdaki gibi paketsiz yükle.
-2. `popup/`, `options/`, `content/` (veya `page/`) altındaki dosyaları düzenle.
+2. `popup/`, `options/`, `src/` (içerik betikleri: `content.js`, `page/`) altındaki dosyaları düzenle.
 3. Uzantı kartındaki yenile düğmesine bas ve manga sayfasını yenile.
 
 ## Bilinen sınırlar

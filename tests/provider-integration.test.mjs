@@ -2,10 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { readFile } from 'node:fs/promises';
-function fixture() {
-  const calls = [], stored = { openrouterApiKey: 'router-private-key', googleApiKeys: [{ id: 'g', key: 'google-private-key' }], activeGoogleApiKeyId: 'g' };
+function fixture(stored = { openrouterApiKey: 'router-private-key' }) {
+  const calls = [];
   const context = vm.createContext({
-    chrome: { runtime: { onMessage: { addListener() {} } }, storage: { local: { get: async () => stored } } },
+    chrome: { runtime: { onMessage: { addListener() {} } }, storage: { local: { get: async () => stored, set: async update => Object.assign(stored, update) } } },
     setTimeout, clearTimeout, AbortController, TextEncoder, TextDecoder, crypto,
     getActiveApiKey: async () => 'google-private-key',
     fetch: async (url, options) => {
@@ -14,7 +14,7 @@ function fixture() {
         { candidates: [{ content: { parts: [{ thought: true, text: 'hidden' }, { text: 'OK' }] }, finishReason: 'STOP' }] } };
     }
   });
-  return { context, calls };
+  return { context, calls, stored };
 }
 const scripts = await Promise.all(['i18n.js', 'i18n-strings-all.js', 'providers.js', 'page/queue.js', 'page-background.js'].map(file => readFile(new URL(`../src/${file}`, import.meta.url), 'utf8')));
 
@@ -72,16 +72,16 @@ test('all router adapters preserve exact chosen model and keep Google credential
   }
   assert.equal(calls.length, context.MLProviders.catalog.openrouter.length);
 });
-test('gemini single key is paced to 12 sends per minute window', async () => {
+test('gemini single key is paced to 10 sends per minute window', async () => {
   const { context } = fixture(); scripts.forEach(source => vm.runInContext(source, context));
   vm.runInContext("MLI18N.__testLang('tr')", context);
   vm.runInContext('mlGeminiGapMs = 5', context);
   const gemini = { provider: 'gemini', model: 'gemini-3.5-flash-lite' };
-  for (let i = 0; i < 12; i++) assert.equal(await context.mlProviderCall(gemini, 'Hi', []), 'OK');
+  for (let i = 0; i < 10; i++) assert.equal(await context.mlProviderCall(gemini, 'Hi', []), 'OK');
   await assert.rejects(context.mlProviderCall(gemini, 'Hi', []),
-    e => e.code === 'GEMINI_BUDGET_EXHAUSTED' && e.retryAt > Date.now() && e.notSent === true && e.stopJob === true);
+    e => e.code === 'PROVIDER_COOLDOWN' && e.retryAt > Date.now() && e.notSent === true && e.stopJob === true);
 });
-test('gemini keys rotate every request with 5 in flight each', async () => {
+test('gemini keys rotate every request and share the local cap with other jobs', async () => {
   const { context, calls } = fixture(); scripts.forEach(source => vm.runInContext(source, context));
   vm.runInContext("MLI18N.__testLang('tr')", context);
   vm.runInContext('mlGeminiGapMs = 5', context);
@@ -89,9 +89,9 @@ test('gemini keys rotate every request with 5 in flight each', async () => {
   const gemini = { provider: 'gemini', model: 'gemini-3.5-flash-lite' };
   for (let i = 0; i < 4; i++) await context.mlProviderCall(gemini, 'Hi', [], undefined, 'job1');
   assert.deepEqual(calls.map(c => c.headers['x-goog-api-key']), ['AAA', 'BBB', 'AAA', 'BBB']);
-  for (let i = 0; i < 20; i++) await context.mlProviderCall(gemini, 'Hi', [], undefined, 'job1');
-  assert.equal(calls.length, 24);
-  await assert.rejects(context.mlProviderCall(gemini, 'Hi', [], undefined, 'job1'), e => e.code === 'GEMINI_BUDGET_EXHAUSTED');
+  for (let i = 0; i < 16; i++) await context.mlProviderCall(gemini, 'Hi', [], undefined, 'job2');
+  assert.equal(calls.length, 20);
+  await assert.rejects(context.mlProviderCall(gemini, 'Hi', [], undefined, 'job1'), e => e.code === 'PROVIDER_COOLDOWN');
 });
 test('openrouter rotates keys every request and wraps', async () => {
   const { context, calls } = fixture(); scripts.forEach(source => vm.runInContext(source, context));
@@ -101,45 +101,59 @@ test('openrouter rotates keys every request and wraps', async () => {
   for (let i = 0; i < 5; i++) await context.mlProviderCall(config, 'Hi', [], undefined, 'jobA');
   assert.deepEqual(calls.map(c => c.headers.Authorization), ['Bearer A', 'Bearer B', 'Bearer A', 'Bearer B', 'Bearer A']);
 });
-test('a 429 key is skipped within the same job', async () => {
+test('a provider 429 stops new requests across keys and jobs until Retry-After', async () => {
+  for (const config of [{ provider: 'openrouter', model: 'openai/gpt-6-luna' }, { provider: 'gemini', model: 'gemini-3.5-flash-lite' }]) {
+    const { context, calls } = fixture(); scripts.forEach(source => vm.runInContext(source, context));
+    context.MLKeys = { active: async () => 'A', all: async () => [{ id: 'a', key: 'A' }, { id: 'b', key: 'B' }] };
+    context.fetch = async (_url, options) => {
+      calls.push(options);
+      return { ok: false, status: 429, headers: new Headers({ 'Retry-After': '60' }), json: async () => ({ error: { message: 'account quota' } }) };
+    };
+    await assert.rejects(context.mlProviderCall(config, 'Hi', [], undefined, 'jobA'),
+      error => error.code === 'PROVIDER_RATE_LIMITED' && error.retryAt > Date.now() + 55000);
+    await assert.rejects(context.mlProviderCall(config, 'Hi', [], undefined, 'jobB'),
+      error => error.code === 'PROVIDER_COOLDOWN' && error.notSent && error.cooldownScope === 'account');
+    assert.equal(calls.length, 1);
+  }
+});
+test('concurrent OpenRouter calls across jobs cap each key at ten and retain the cap after restart', async () => {
+  const { context, calls, stored } = fixture(); scripts.forEach(source => vm.runInContext(source, context));
+  const keys = { active: async () => 'key-b', all: async () => [{ id: 'a', key: 'key-a' }, { id: 'b', key: 'key-b' }] };
+  context.MLKeys = keys;
+  const config = { provider: 'openrouter', model: 'openai/gpt-6-luna' };
+  const results = await Promise.allSettled(Array.from({ length: 24 }, (_, index) =>
+    context.mlProviderCall(config, 'Hi', [], undefined, 'job' + index % 2)));
+  assert.deepEqual(calls.map(c => c.headers.Authorization), Array.from({ length: 20 }, (_, index) => index % 2 ? 'Bearer key-a' : 'Bearer key-b'));
+  const rejected = results.filter(result => result.status === 'rejected');
+  assert.equal(rejected.length, 4);
+  assert.ok(rejected.every(({ reason }) => reason.code === 'PROVIDER_COOLDOWN' && reason.notSent && reason.retryAt > Date.now()));
+  assert.doesNotMatch(JSON.stringify(stored['mlTranslationBudget:openrouter']), /key-a|key-b/);
+  const restarted = fixture(stored); scripts.forEach(source => vm.runInContext(source, restarted.context));
+  restarted.context.MLKeys = keys;
+  await assert.rejects(restarted.context.mlProviderCall(config, 'Hi', [], undefined, 'jobC'), error => error.notSent);
+  assert.equal(restarted.calls.length, 0);
+  const ledger = stored['mlTranslationBudget:openrouter'].recent;
+  for (const id of Object.keys(ledger)) ledger[id] = ledger[id].map(time => time - 61000);
+  assert.equal(await restarted.context.mlProviderCall(config, 'Hi', [], undefined, 'jobC'), 'OK');
+  assert.equal(restarted.calls[0].headers.Authorization, 'Bearer key-b');
+});
+test('key overrides share the same budget as saved keys', async () => {
   const { context, calls } = fixture(); scripts.forEach(source => vm.runInContext(source, context));
-  vm.runInContext("MLI18N.__testLang('tr')", context);
-  vm.runInContext('mlRetryTuning = {delays:[1,1],maxWait:5}; mlGeminiGapMs = 5;', context);
-  context.MLKeys = { active: async () => 'A', all: async () => [{ id: 'a', key: 'A' }, { id: 'b', key: 'B' }] };
-  context.fetch = async (url, options) => {
-    calls.push({ url, options });
-    if (options.headers.Authorization.includes('A'))
-      return { ok: false, status: 429, json: async () => ({ error: { message: 'rate limited', metadata: { provider_name: 'Upstream' } } }) };
-    return { ok: true, json: async () => ({ choices: [{ message: { content: 'OK' }, finish_reason: 'stop' }] }) };
-  };
-  assert.equal(await context.mlProviderCall({ provider: 'openrouter', model: 'openai/gpt-6-luna' }, 'Hi', [], undefined, 'jobB'), 'OK');
-  assert.deepEqual(calls.map(c => c.options.headers.Authorization), ['Bearer A', 'Bearer B']);
-  assert.equal(await context.mlProviderCall({ provider: 'openrouter', model: 'openai/gpt-6-luna' }, 'Hi', [], undefined, 'jobB'), 'OK');
-  assert.equal(calls.at(-1).options.headers.Authorization, 'Bearer B');
-  assert.equal(calls.length, 3);
+  vm.runInContext('mlGeminiGapMs = 1', context);
+  const config = { provider: 'gemini', model: 'gemini-3.5-flash-lite' };
+  for (let i = 0; i < 5; i++) {
+    await context.mlProviderCall(config, 'Hi', [], 'google-private-key');
+    await context.mlProviderCall(config, 'Hi', []);
+  }
+  await assert.rejects(context.mlProviderCall(config, 'Hi', [], 'google-private-key'), error => error.notSent === true);
+  assert.equal(calls.length, 10);
 });
-test('each page job restarts key rotation from the active key', async () => {
-  const { context } = fixture(); scripts.forEach(source => vm.runInContext(source, context));
-  vm.runInContext("MLI18N.__testLang('tr')", context);
-  context.MLKeys = { active: async () => 'A', all: async () => [{ id: 'a', key: 'A' }, { id: 'b', key: 'B' }] };
-  assert.equal((await context.mlPickOpenrouterKey('jobC')).key, 'A');
-  assert.equal((await context.mlPickOpenrouterKey('jobC')).key, 'B');
-  context.mlBatchReset('openrouter', 'jobC');
-  assert.equal((await context.mlPickOpenrouterKey('jobC')).key, 'A');
-});
-test('gemini budget frees slots older than one minute', async () => {
-  const { context } = fixture(); scripts.forEach(source => vm.runInContext(source, context));
-  vm.runInContext("MLI18N.__testLang('tr')", context);
-  vm.runInContext('mlGeminiGapMs = 5', context);
-  vm.runInContext(`mlGeminiBudget.set('google-private-key', Array(12).fill(${Date.now() - 61000}))`, context);
-  assert.equal(await context.mlProviderCall({ provider: 'gemini', model: 'gemini-3.5-flash-lite' }, 'Hi', []), 'OK');
-});
-test('explicit key override skips gemini budget accounting', async () => {
-  const { context } = fixture(); scripts.forEach(source => vm.runInContext(source, context));
-  vm.runInContext("MLI18N.__testLang('tr')", context);
-  vm.runInContext('mlGeminiGapMs = 5', context);
-  const gemini = { provider: 'gemini', model: 'gemini-3.5-flash-lite' };
-  for (let i = 0; i < 13; i++) assert.equal(await context.mlProviderCall(gemini, 'Hi', [], 'override-key'), 'OK');
+test('storage failure stops the request before provider dispatch', async () => {
+  const { context, calls } = fixture(); scripts.forEach(source => vm.runInContext(source, context));
+  context.chrome.storage.local.set = async () => { throw new Error('storage unavailable'); };
+  await assert.rejects(context.mlProviderCall({ provider: 'openrouter', model: 'openai/gpt-6-luna' }, 'Hi', []),
+    error => error.code === 'LOCAL_STORAGE_FAILED' && error.notSent === true);
+  assert.equal(calls.length, 0);
 });
 test('all direct Google models use Google credentials; reasoning text never reaches translation', async () => {
   const { context, calls } = fixture(); scripts.forEach(source => vm.runInContext(source, context));
@@ -270,27 +284,6 @@ test('opt-in chains other retryable gemini failures; without it the job stops',a
       e => e.code === 'PROVIDER_UNAVAILABLE');
     assert.equal(calls.length, 3); }
 });
-test('full keys are skipped and freed slots are preferred',async()=>{
-  const { context } = fixture(); scripts.forEach(source => vm.runInContext(source, context));
-  vm.runInContext("MLI18N.__testLang('tr')", context);
-  context.MLKeys = { active: async () => 'A', all: async () => [{ id: 'a', key: 'A' }, { id: 'b', key: 'B' }] };
-  const held = [];
-  for (let i = 0; i < 10; i++) held.push(await context.mlPickOpenrouterKey('jobW'));
-  assert.deepEqual(held.map(h => h.key), ['A', 'B', 'A', 'B', 'A', 'B', 'A', 'B', 'A', 'B']);
-  held.filter(h => h.key === 'B').forEach(h => h.release());
-  assert.equal((await context.mlPickOpenrouterKey('jobW')).key, 'B');
-});
-test('expired key cooldowns are pruned while active ones survive',async()=>{
-  const { context } = fixture(); scripts.forEach(source => vm.runInContext(source, context));
-  vm.runInContext("MLI18N.__testLang('tr')", context);
-  context.MLKeys = { active: async () => 'A', all: async () => [{ id: 'a', key: 'A' }, { id: 'b', key: 'B' }] };
-  vm.runInContext(`{ for (let i = 0; i < 600; i++) mlBatchCooldown.set('openrouter:jobP:stale' + i, 1);
-    mlBatchCooldown.set('openrouter:jobP:b', Date.now() + 60000); }`, context);
-  assert.equal((await context.mlPickOpenrouterKey('jobP')).key, 'A');
-  const sizes = vm.runInContext(`[mlBatchCooldown.size, [...mlBatchCooldown.values()].filter(v => v === 1).length,
-    mlBatchCooldown.get('openrouter:jobP:b') > Date.now()]`, context);
-  assert.ok(sizes[0] < 600); assert.equal(sizes[1], 0); assert.equal(sizes[2], true);
-});
 test('503 chains to the next gemini model automatically within one call',async()=>{
   const { context, calls } = fixture(); scripts.forEach(source => vm.runInContext(source, context));
   vm.runInContext("MLI18N.__testLang('tr')", context);
@@ -360,14 +353,24 @@ test('strict translation jobs never automatically retry potentially billed failu
 });
 test('same-key gemini sends serialize while different keys overlap', async () => {
   const { context } = fixture(); scripts.forEach(source => vm.runInContext(source, context));
-  vm.runInContext("MLI18N.__testLang('tr')", context);
-  const order = [];
-  const same1 = context.mlWithGeminiKeySlot('k1', 40, async () => { order.push('a-start'); await new Promise(r => setTimeout(r, 10)); order.push('a-end'); return 'a'; });
-  const same2 = context.mlWithGeminiKeySlot('k1', 40, async () => { order.push('b'); return 'b'; });
-  const other = context.mlWithGeminiKeySlot('k2', 40, async () => { order.push('c'); return 'c'; });
-  assert.deepEqual(await Promise.all([same1, same2, other]), ['a', 'b', 'c']);
-  assert.ok(order.indexOf('a-end') < order.indexOf('b'), 'same key must serialize');
-  assert.equal(order.length, 4);
+  vm.runInContext('mlGeminiGapMs = 1', context);
+  context.MLKeys = { active: async () => 'A', all: async () => [{ key: 'A' }, { key: 'B' }] };
+  const config = { provider: 'gemini', model: 'gemini-3.5-flash-lite' };
+  const calls = [];
+  const releases = [];
+  context.fetch = async (_url, options) => {
+    calls.push(options.headers['x-goog-api-key']);
+    await new Promise(resolve => releases.push(resolve));
+    return { ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text: 'OK' }] } }] }) };
+  };
+  const [a, b, c] = Array.from({ length: 3 }, () => context.mlProviderCall(config, 'Hi', []));
+  while (calls.length < 2) await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls, ['A', 'B']);
+  releases[0]();
+  while (calls.length < 3) await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls, ['A', 'B', 'A']);
+  releases.slice(1).forEach(release => release());
+  await Promise.all([a, b, c]);
 });
 test('gemini queue stays serial by default and overlaps across lanes', async () => {
   const background = await readFile(new URL('../src/background.js', import.meta.url), 'utf8');

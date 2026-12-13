@@ -13,8 +13,8 @@ if (globalThis.MLI18N && typeof chrome !== 'undefined' && chrome.storage) global
 function retranslateOpenUI() {
   try {
     if (!globalThis.MLI18N) return;
-    MLI18N.applyStatic(document);
-    var pairs = [['ml-undo', 'undo'], ['ml-clear', 'clear'], ['ml-cancel', 'cancel_esc'], ['ml-confirm', 'translate_enter']];
+    var pairs = [['ml-undo', 'undo'], ['ml-clear', 'clear'], ['ml-cancel', 'cancel_esc'], ['ml-confirm', 'translate_enter'],
+      ['ml-quick-status', 'quick_active'], ['ml-quick-stop', 'stop_esc']];
     for (var i = 0; i < pairs.length; i++) {
       var el = document.getElementById(pairs[i][0]);
       if (el) el.textContent = T(pairs[i][1]);
@@ -22,7 +22,7 @@ function retranslateOpenUI() {
     document.querySelectorAll('.ml-selection-retry, .ml-quick-retry').forEach(function(b) {
       b.title = T('alt_retry'); b.setAttribute('aria-label', T('alt_retry'));
     });
-    document.querySelectorAll('.ml-selection-delete').forEach(function(b) {
+    document.querySelectorAll('.ml-selection-delete, .ml-quick-close').forEach(function(b) {
       b.title = T('close_result'); b.setAttribute('aria-label', T('close_result_aria'));
     });
     if (typeof updateSelectionControls === 'function') updateSelectionControls();
@@ -41,11 +41,6 @@ let ml_quick_controls = null;
 const MAX_SELECTIONS = 60;
 const MIN_SELECTION_SIZE = 24;
 const QUICK_CAPTURE_TIMEOUT_MS = 12000;
-// v3.1.4: ceviri beklemesi kuyruk derinligine gore buyur — sabit 75sn, kuyrukta bekleyen
-// son isteklerde erken dusup "Gemini zaman asimi" gosteriyordu (SW isi bitirse de sonuc kayboluyordu).
-const QUICK_TRANSLATE_TIMEOUT_MS = 75000;      // taban bekleme (kuyruk bos)
-const TRANSLATE_TIMEOUT_PER_JOB_MS = 16000;    // kuyrukta bekleyen her ek is icin pay
-const TRANSLATE_TIMEOUT_MAX_MS = 240000;
 let selectionMode = {
   active: false,
   selections: [],
@@ -56,6 +51,10 @@ let selectionMode = {
 
 let manualCaptureInFlight = 0;
 let manualTranslationInFlight = false;
+let captureQueue = Promise.resolve();
+let previousCursor = '';
+const selectionLayers = new Map();
+const layerParents = new WeakMap();
 let quickTranslateMode = {
   active: false,
   drawing: null,
@@ -92,12 +91,12 @@ function applyTranslationFontSize(value) {
 // ── Mesaj dinleyici ──────────────────────────────────────────────────────────
 
 chrome.runtime.onMessage.addListener(function(message, sender, sendResponse) {
-  if (message.type === 'PING_CONTENT') {
+  if (message?.type === 'PING_CONTENT') {
     sendResponse({ ok: true, name: 'MangaLens content' });
     return true;
   }
 
-  if (message.type === 'GET_TRANSLATION_MODE') {
+  if (message?.type === 'GET_TRANSLATION_MODE') {
     sendResponse({
       ok: true,
       mode: selectionMode.active ? 'selection' : (quickTranslateMode.active ? 'quick' : null),
@@ -105,31 +104,30 @@ chrome.runtime.onMessage.addListener(function(message, sender, sendResponse) {
     return true;
   }
 
-  if (message.type === 'START_SELECTION_MODE') {
+  if (message?.type === 'START_SELECTION_MODE') {
     enterSelectionMode();
     sendResponse({ ok: true });
     return true;
   }
 
-  if (message.type === 'STOP_SELECTION_MODE') {
+  if (message?.type === 'STOP_SELECTION_MODE') {
     exitSelectionMode();
     sendResponse({ ok: true });
     return true;
   }
 
-  if (message.type === 'START_QUICK_TRANSLATE_MODE') {
+  if (message?.type === 'START_QUICK_TRANSLATE_MODE') {
     startQuickTranslateMode();
     sendResponse({ ok: true });
     return true;
   }
 
-  if (message.type === 'STOP_QUICK_TRANSLATE_MODE') {
+  if (message?.type === 'STOP_QUICK_TRANSLATE_MODE') {
     stopQuickTranslateMode();
     sendResponse({ ok: true });
     return true;
   }
 
-  return true;
 });
 
 // ── Selection Mode UI ────────────────────────────────────────────────────────
@@ -139,13 +137,14 @@ function enterSelectionMode() {
     exitSelectionMode({ force: true });
   }
   if (quickTranslateMode.active) stopQuickTranslateMode();
-  removeSelectionLayers();
+  clearSelections();
   selectionMode.active = true;
   selectionMode.selections = [];
   selectionMode.drawing = null;
   selectionMode.selectedId = null;
   selectionMode.interaction = null;
 
+  previousCursor = document.body.style.cursor;
   document.body.style.cursor = 'crosshair';
 
   sm_overlay = document.createElement('div');
@@ -162,8 +161,6 @@ function enterSelectionMode() {
   document.addEventListener('mousemove', onSmMove, true);
   document.addEventListener('mouseup', onSmEnd, true);
   document.addEventListener('keydown', onSmKey, true);
-  window.addEventListener('resize', syncSelectionLayers, true);
-  window.addEventListener('scroll', syncSelectionLayers, true);
   updateSelectionControls();
 }
 
@@ -172,21 +169,20 @@ function exitSelectionMode(options) {
   if (!selectionMode.active && !options.force) return;
   selectionMode.active = false;
 
-  document.body.style.cursor = '';
+  document.body.style.cursor = previousCursor;
   document.removeEventListener('mousedown', onSmStart, true);
   document.removeEventListener('mousemove', onSmMove, true);
   document.removeEventListener('mouseup', onSmEnd, true);
   document.removeEventListener('keydown', onSmKey, true);
-  window.removeEventListener('resize', syncSelectionLayers, true);
-  window.removeEventListener('scroll', syncSelectionLayers, true);
+  document.removeEventListener('mousemove', onSelectionInteractionMove, true);
+  document.removeEventListener('mouseup', onSelectionInteractionEnd, true);
 
   if (!options.keepSelections) {
-    selectionMode.selections.forEach(disposeManualSelectionCapture);
-    removeSelectionLayers();
-    selectionMode.selections = [];
+    clearSelections();
   }
   if (selectionMode.drawing && selectionMode.drawing.boxEl) selectionMode.drawing.boxEl.remove();
   selectionMode.drawing = null;
+  cleanupEmptySelectionLayers();
   selectionMode.selectedId = null;
   selectionMode.interaction = null;
   if (sm_overlay) sm_overlay.remove();
@@ -277,16 +273,14 @@ function onSmStart(e) {
   e.preventDefault();
   e.stopPropagation();
 
-  page.pageId = getPageId(page.el, page.index);
   var local = clientToImageLocal(page.el, e.clientX, e.clientY);
-  var layer = ensureSelectionLayer(page.el, page.pageId);
+  var layer = ensureSelectionLayer(page.el);
   if (!layer) {
     updateSelectionControls(T('image_not_ready'));
     return;
   }
   var draft = {
     id: makeSelectionId(),
-    pageId: page.pageId,
     imgEl: page.el,
     layerEl: layer,
     boxEl: null,
@@ -330,11 +324,12 @@ function onSmMove(e) {
 
 function onSmEnd(e) {
   if (!selectionMode.drawing) return;
-  e.preventDefault();
+  onSmMove(e);
   var s = selectionMode.drawing;
   selectionMode.drawing = null;
   if (s.width < MIN_SELECTION_SIZE || s.height < MIN_SELECTION_SIZE) {
     if (s.boxEl) s.boxEl.remove();
+    cleanupEmptySelectionLayers();
     updateSelectionControls(T('area_too_small'));
     return;
   }
@@ -422,31 +417,35 @@ function clientToImageLocal(imgEl, clientX, clientY) {
   };
 }
 
-function ensureSelectionLayer(imgEl, pageId) {
-  var parent = ensureRelativeParent(imgEl);
+function ensureSelectionLayer(imgEl) {
+  var parent = imgEl.parentElement;
   if (!parent) return null;
-  if (!parent.dataset.mlSelectionPrevZ) {
-    parent.dataset.mlSelectionPrevZ = parent.style.zIndex || '';
-  }
-  parent.style.zIndex = '2147483645';
-  var selector = '[data-ml-selection-layer="' + cssEscapeSafe(pageId) + '"]';
-  var layer = parent.querySelector(selector);
+  var layer = selectionLayers.get(imgEl);
   if (!layer) {
+    if (!layerParents.has(parent)) {
+      layerParents.set(parent, { zIndex: parent.style.zIndex, position: parent.style.position });
+      if (window.getComputedStyle(parent).position === 'static') parent.style.position = 'relative';
+      parent.style.zIndex = '2147483645';
+    }
     layer = document.createElement('div');
-    layer.dataset.mlSelectionLayer = pageId;
     layer.className = 'ml-selection-layer';
     layer.style.cssText =
       'position:absolute!important;pointer-events:none!important;' +
       'z-index:2147483646!important;box-sizing:border-box!important;';
     parent.appendChild(layer);
+    if (!selectionLayers.size) {
+      window.addEventListener('resize', syncResultLayers, true);
+      window.addEventListener('scroll', syncResultLayers, true);
+    }
+    selectionLayers.set(imgEl, layer);
   }
   syncSelectionLayerPosition(imgEl, layer);
   return layer;
 }
 
-function cssEscapeSafe(value) {
-  if (window.CSS && CSS.escape) return CSS.escape(String(value));
-  return String(value).replace(/"/g, '\\"');
+function syncResultLayers() {
+  syncSelectionLayers();
+  syncQuickJobLayers();
 }
 
 function syncSelectionLayerPosition(imgEl, layer) {
@@ -454,8 +453,8 @@ function syncSelectionLayerPosition(imgEl, layer) {
   if (!parent) return;
   var imgRect = imgEl.getBoundingClientRect();
   var parentRect = parent.getBoundingClientRect();
-  var left = imgRect.left - parentRect.left + parent.scrollLeft;
-  var top = imgRect.top - parentRect.top + parent.scrollTop;
+  var left = imgRect.left - parentRect.left + parent.scrollLeft - parent.clientLeft;
+  var top = imgRect.top - parentRect.top + parent.scrollTop - parent.clientTop;
   layer.style.left = left + 'px';
   layer.style.top = top + 'px';
   layer.style.width = imgRect.width + 'px';
@@ -699,28 +698,26 @@ function clearSelections() {
   updateSelectionControls();
 }
 
-function removeSelectionLayers() {
-  document.querySelectorAll('.ml-selection-layer').forEach(function(el) {
-    var parent = el.parentElement;
-    el.remove();
-    if (parent && parent.dataset.mlSelectionPrevZ != null) {
-      parent.style.zIndex = parent.dataset.mlSelectionPrevZ;
-      delete parent.dataset.mlSelectionPrevZ;
-    }
-  });
-}
-
 function cleanupEmptySelectionLayers() {
-  document.querySelectorAll('.ml-selection-layer').forEach(function(layer) {
-    if (!layer.querySelector('.ml-selection-box')) {
-      var parent = layer.parentElement;
-      layer.remove();
-      if (parent && parent.dataset.mlSelectionPrevZ != null) {
-        parent.style.zIndex = parent.dataset.mlSelectionPrevZ;
-        delete parent.dataset.mlSelectionPrevZ;
-      }
-    }
-  });
+  const changedParents = new Set();
+  for (const [img, layer] of selectionLayers) {
+    if (layer.querySelector('.ml-selection-box')) continue;
+    changedParents.add(layer.parentElement);
+    layer.remove();
+    selectionLayers.delete(img);
+  }
+  for (const layer of selectionLayers.values()) changedParents.delete(layer.parentElement);
+  for (const parent of changedParents) {
+    const styles = layerParents.get(parent);
+    if (!styles) continue;
+    parent.style.zIndex = styles.zIndex;
+    parent.style.position = styles.position;
+    layerParents.delete(parent);
+  }
+  if (!selectionLayers.size) {
+    window.removeEventListener('resize', syncResultLayers, true);
+    window.removeEventListener('scroll', syncResultLayers, true);
+  }
 }
 
 function getManualSelectionViewportRect(selection) {
@@ -755,19 +752,13 @@ function prepareManualSelectionCapture(selection) {
   invalidateManualSelectionCapture(selection);
   selection.captureDirty = false;
   var version = selection.captureVersion;
-  var hiddenUi = [];
-  [sm_overlay, sm_controls, ml_quick_controls].concat(Array.from(document.querySelectorAll('.ml-selection-box'))).forEach(function(el) {
-    if (!el || hiddenUi.some(function(item) { return item.el === el; })) return;
-    hiddenUi.push({ el: el, visibility: el.style.visibility });
-  });
   manualCaptureInFlight += 1;
   setSelectionBoxState(selection, 'preparing', T('area_preparing'));
 
   var capturePromise = (async function() {
     try {
-      hiddenUi.forEach(function(item) { item.el.style.visibility = 'hidden'; });
-      await waitForNextPaint();
-      var canvas = await captureVisibleRect(getManualSelectionViewportRect(selection));
+      var canvas = await captureArea(selection, () => !selection.captureDisposed && selection.captureVersion === version);
+      if (!canvas) return false;
       var scaled = maybeUpscale(canvas, MIN_CELL_SIZE);
       var dataUrl = scaled.canvas.toDataURL('image/jpeg', 0.86);
       if (!dataUrl) throw new Error(T('sel_crop_failed'));
@@ -787,9 +778,6 @@ function prepareManualSelectionCapture(selection) {
       }
       return false;
     } finally {
-      hiddenUi.forEach(function(item) {
-        if (item.el && item.el.isConnected) item.el.style.visibility = item.visibility || '';
-      });
       manualCaptureInFlight = Math.max(0, manualCaptureInFlight - 1);
       if (selection.capturePromise === capturePromise) selection.capturePromise = null;
     }
@@ -809,6 +797,7 @@ function startQuickTranslateMode() {
   quickTranslateMode.active = true;
   quickTranslateMode.drawing = null;
   quickTranslateMode.hitLayer = createQuickHitLayer();
+  previousCursor = document.body.style.cursor;
   document.body.style.cursor = 'crosshair';
   document.addEventListener('mousedown', onQuickStart, true);
   document.addEventListener('mousemove', onQuickMove, true);
@@ -816,8 +805,6 @@ function startQuickTranslateMode() {
   document.addEventListener('keydown', onQuickKey, true);
   window.addEventListener('mouseup', onQuickEnd, true);
   window.addEventListener('blur', cancelQuickDrawing, true);
-  window.addEventListener('resize', syncQuickJobLayers, true);
-  window.addEventListener('scroll', syncQuickJobLayers, true);
   createQuickControls();
 }
 
@@ -835,7 +822,7 @@ function createQuickControls() {
     'gap:6px!important;z-index:2147483647!important;font-family:system-ui,sans-serif!important;' +
     'box-shadow:0 14px 40px rgba(0,0,0,0.34)!important;';
   ml_quick_controls.innerHTML =
-    '<span style="font-size:12px;font-weight:700;white-space:nowrap;line-height:1.2;">' + T('quick_active') + '</span>' +
+    '<span id="ml-quick-status" style="font-size:12px;font-weight:700;white-space:nowrap;line-height:1.2;">' + T('quick_active') + '</span>' +
     '<button id="ml-quick-stop" type="button" style="' + selectionControlButtonStyle(false) + '">' + T('stop_esc') + '</button>';
   document.body.appendChild(ml_quick_controls);
   document.getElementById('ml-quick-stop').addEventListener('click', function() { stopQuickTranslateMode(); });
@@ -844,15 +831,13 @@ function createQuickControls() {
 function stopQuickTranslateMode() {
   if (!quickTranslateMode.active) return;
   quickTranslateMode.active = false;
-  document.body.style.cursor = '';
+  document.body.style.cursor = previousCursor;
   document.removeEventListener('mousedown', onQuickStart, true);
   document.removeEventListener('mousemove', onQuickMove, true);
   document.removeEventListener('mouseup', onQuickEnd, true);
   document.removeEventListener('keydown', onQuickKey, true);
   window.removeEventListener('mouseup', onQuickEnd, true);
   window.removeEventListener('blur', cancelQuickDrawing, true);
-  window.removeEventListener('resize', syncQuickJobLayers, true);
-  window.removeEventListener('scroll', syncQuickJobLayers, true);
   if (quickTranslateMode.hitLayer) {
     quickTranslateMode.hitLayer.remove();
     quickTranslateMode.hitLayer = null;
@@ -894,13 +879,11 @@ function onQuickStart(e) {
   e.preventDefault();
   e.stopPropagation();
 
-  page.pageId = getPageId(page.el, page.index);
-  var layer = ensureSelectionLayer(page.el, page.pageId);
+  var layer = ensureSelectionLayer(page.el);
   if (!layer) return;
   var local = clientToImageLocal(page.el, e.clientX, e.clientY);
   var draft = {
     id: makeSelectionId(),
-    pageId: page.pageId,
     imgEl: page.el,
     layerEl: layer,
     boxEl: null,
@@ -961,7 +944,6 @@ function onQuickEnd(e) {
     cleanupEmptySelectionLayers();
     return;
   }
-  updateQuickJobState(draft, 'queued', 'Sirada...');
   quickTranslateMode.jobs.push(draft);
   translateQuickJob(draft);
 }
@@ -1081,39 +1063,22 @@ async function translateQuickJob(job, translationMode, alternativeAttempt) {
   }
 }
 async function translateQuickJobFromViewport(job, translationMode, alternativeAttempt) {
-  var imgRect = job.imgEl.getBoundingClientRect();
-  var targetRect = {
-    left: imgRect.left + job.x,
-    top: imgRect.top + job.y,
-    right: imgRect.left + job.x + job.width,
-    bottom: imgRect.top + job.y + job.height,
-  };
-  var restoreBox = hideQuickJobForCapture(job);
-  var canvas;
-  try {
-    await waitForNextPaint();
-    canvas = await captureVisibleRect(targetRect);
-  } finally {
-    restoreBox();
-  }
+  var canvas = await captureArea(job, () => Boolean(job.boxEl?.isConnected));
+  if (!canvas) return;
 
   var scaled = maybeUpscale(canvas, MIN_CELL_SIZE);
   var dataUrl = scaled.canvas.toDataURL('image/jpeg', 0.86);
   if (!dataUrl) throw new Error(T('sel_crop_failed'));
 
-  var waitMs = await getTranslationTimeoutMs();
-  var aiResp = await sendRuntimeMessageWithTimeout(
-    {
-      type: 'EXTRACT_BUBBLES',
-      dataUrl: dataUrl,
-      w: scaled.canvas.width,
-      h: scaled.canvas.height,
-      translationMode: translationMode || 'standard',
-      alternativeAttempt: alternativeAttempt || 0,
-    },
-    waitMs,
-    T('ov_gemini_timeout')
-  );
+  if (!job.boxEl?.isConnected) return;
+  var aiResp = await chrome.runtime.sendMessage({
+    type: 'EXTRACT_BUBBLES',
+    dataUrl: dataUrl,
+    w: scaled.canvas.width,
+    h: scaled.canvas.height,
+    translationMode: translationMode || 'standard',
+    alternativeAttempt: alternativeAttempt || 0,
+  });
 
   if (!aiResp || !aiResp.success) {
     throw new Error((aiResp && aiResp.error) || T('ov_gemini_noresponse'));
@@ -1132,13 +1097,34 @@ async function translateQuickJobFromViewport(job, translationMode, alternativeAt
   updateQuickJobState(job, 'done', translatedText || T('translation_empty'), aiResp);
 }
 
-function hideQuickJobForCapture(job) {
-  if (!job || !job.boxEl) return function() {};
-  var prevVisibility = job.boxEl.style.visibility;
-  job.boxEl.style.visibility = 'hidden';
-  return function() {
-    if (job.boxEl) job.boxEl.style.visibility = prevVisibility || '';
-  };
+function captureArea(selection, isCurrent) {
+  const capture = captureQueue.then(async () => {
+    if (!isCurrent()) return null;
+    if (!selection.imgEl.isConnected) throw new Error(T('err_area_invisible'));
+    const hiddenUi = [];
+    for (const el of [sm_overlay, sm_controls, ml_quick_controls, ...document.querySelectorAll('.ml-selection-box, [data-mangalens-ui]')]) {
+      if (!el?.isConnected) continue;
+      hiddenUi.push({ el, visibility: el.style.visibility, priority: el.style.getPropertyPriority('visibility') });
+      el.style.setProperty('visibility', 'hidden', 'important');
+    }
+    try {
+      await waitForNextPaint();
+      if (!isCurrent()) return null;
+      const rect = getManualSelectionViewportRect(selection);
+      const width = window.innerWidth;
+      const height = window.innerHeight;
+      const canvas = await captureVisibleRect(rect);
+      if (!isCurrent()) return null;
+      const current = getManualSelectionViewportRect(selection);
+      if (!selection.imgEl.isConnected || width !== window.innerWidth || height !== window.innerHeight ||
+          Object.keys(rect).some(side => Math.abs(rect[side] - current[side]) > 1)) throw new Error(T('err_area_invisible'));
+      return canvas;
+    } finally {
+      for (const { el, visibility, priority } of hiddenUi) el.style.setProperty('visibility', visibility, priority);
+    }
+  });
+  captureQueue = capture.catch(() => {});
+  return capture;
 }
 
 async function captureVisibleRect(rect) {
@@ -1192,22 +1178,6 @@ function waitForNextPaint() {
       requestAnimationFrame(resolve);
     });
   });
-}
-
-// v3.1.4: kuyruk derinligine gore ceviri bekleme suresi (SW'den sorulur)
-function translationTimeoutMsForQueueDepth(depth) {
-  var queued = Number(depth) > 0 ? Math.floor(Number(depth)) : 0;
-  return Math.min(TRANSLATE_TIMEOUT_MAX_MS, QUICK_TRANSLATE_TIMEOUT_MS + TRANSLATE_TIMEOUT_PER_JOB_MS * queued);
-}
-
-function getTranslationTimeoutMs() {
-  return chrome.runtime.sendMessage({ type: 'GET_QUEUE_STATE' })
-    .then(function(state) {
-      return translationTimeoutMsForQueueDepth(state && state.queueDepth);
-    })
-    .catch(function() {
-      return QUICK_TRANSLATE_TIMEOUT_MS;
-    });
 }
 
 function sendRuntimeMessageWithTimeout(message, timeoutMs, timeoutMessage) {
@@ -1304,11 +1274,11 @@ function clampInt(v, min, max) {
 function maybeUpscale(canvas, minSize) {
   if (!minSize) minSize = MIN_CELL_SIZE;
   var side = Math.min(canvas.width, canvas.height);
-  var scale = side < minSize ? Math.ceil(minSize / side) : 1;
+  var scale = Math.min(minSize / side, 4096 / Math.max(canvas.width, canvas.height));
   if (scale <= 1) return { canvas: canvas, scale: 1 };
   var out = document.createElement('canvas');
-  out.width = canvas.width * scale;
-  out.height = canvas.height * scale;
+  out.width = Math.round(canvas.width * scale);
+  out.height = Math.round(canvas.height * scale);
   var ctx = out.getContext('2d');
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
@@ -1343,30 +1313,6 @@ function collectMangaPages() {
   return candidates;
 }
 
-// Sayfa kimligi: URL + index + src + boyut
-function getPageId(el, index) {
-  var src = '';
-  if (el.tagName === 'IMG') {
-    src = el.currentSrc || el.src || el.dataset.src || '';
-  } else if (el.tagName === 'CANVAS') {
-    src = el.toDataURL ? 'canvas-' + index : 'canvas';
-  }
-  var w = el.naturalWidth || el.width || (el.getBoundingClientRect().width | 0);
-  var h = el.naturalHeight || el.height || (el.getBoundingClientRect().height | 0);
-  return location.href.split('#')[0] + '::' + index + '::' + src + '::' + w + 'x' + h;
-}
-
-function ensureRelativeParent(img) {
-  var parent = img.parentElement;
-  if (!parent) return null;
-  var pos = window.getComputedStyle(parent).position;
-  if (pos === 'static' || !pos) {
-    parent.style.position = 'relative';
-    parent.style.zIndex = '1';
-  }
-  return parent;
-}
-
 async function translateOneSelection(selection, index, total, translationMode, alternativeAttempt) {
   if (!selection || selection.inFlight || !selection.boxEl || selection.captureDisposed) return;
   selection.inFlight = true;
@@ -1390,19 +1336,15 @@ async function translateOneSelection(selection, index, total, translationMode, a
       : T('translating_progress', { index: index, total: total });
     setSelectionBoxState(selection, 'processing', statusText);
 
-    var waitMs = await getTranslationTimeoutMs();
-    var aiResp = await sendRuntimeMessageWithTimeout(
-      {
-        type: 'EXTRACT_BUBBLES',
-        dataUrl: selection.captureDataUrl,
-        w: selection.captureWidth,
-        h: selection.captureHeight,
-        translationMode: translationMode || 'standard',
-        alternativeAttempt: alternativeAttempt || 0,
-      },
-      waitMs,
-      T('ov_gemini_queue')
-    );
+    if (selection.captureDisposed || !selection.boxEl?.isConnected) return;
+    var aiResp = await chrome.runtime.sendMessage({
+      type: 'EXTRACT_BUBBLES',
+      dataUrl: selection.captureDataUrl,
+      w: selection.captureWidth,
+      h: selection.captureHeight,
+      translationMode: translationMode || 'standard',
+      alternativeAttempt: alternativeAttempt || 0,
+    });
 
     if (!aiResp || !aiResp.success) {
       throw new Error((aiResp && aiResp.error) || T('ov_gemini_noresponse'));

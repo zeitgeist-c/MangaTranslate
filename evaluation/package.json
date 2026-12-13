@@ -11,5 +11,5 @@
     "smoke": "node tools/browser-smoke.mjs"
   },
   "dependencies": { "onnxruntime-web": "1.30.0" },
-  "devDependencies": { "playwright-core": "1.62.1" }
+  "devDependencies": { "playwright-core": "^1.64.1" }
 }

@@ -75,7 +75,7 @@ $node = Get-Command 'node.exe' -ErrorAction SilentlyContinue
 if (-not $node) {
     throw 'JavaScript sözdizimi doğrulaması için Node.js bulunamadı.'
 }
-foreach ($relativePath in @('src\i18n.js', 'src\i18n-strings-all.js', 'popup\popup.js', 'popup\ui.js', 'options\settings.js', 'src\keys.js', 'src\background.js', 'src\content.js', 'src\providers.js', 'src\page-background.js', 'src\page-content.js', 'src\page\offscreen.mjs', 'src\page\layout.mjs', 'src\page\queue.js', 'src\page\lib\db.mjs', 'src\page\lib\ppocr.mjs', 'src\page\store.mjs')) {
+foreach ($relativePath in $requiredFiles | Where-Object { $_ -match '\.m?js$' -and $_ -notlike 'src\page\vendor\*' }) {
     & $node.Source --check (Join-Path $projectRoot $relativePath)
     if ($LASTEXITCODE -ne 0) {
         throw "JavaScript sözdizimi doğrulaması başarısız: $relativePath"
@@ -84,11 +84,10 @@ foreach ($relativePath in @('src\i18n.js', 'src\i18n-strings-all.js', 'popup\pop
 
 $packageName = "MangaLensTR-$version.zip"
 $distDir = Join-Path $projectRoot 'dist'
-if (-not (Test-Path -LiteralPath $distDir)) { New-Item -ItemType Directory -Path $distDir | Out-Null; }
 $releaseDir = Join-Path $projectRoot 'release'
-if (-not (Test-Path -LiteralPath $releaseDir)) { New-Item -ItemType Directory -Path $releaseDir | Out-Null; }
 $packagePath = Join-Path $releaseDir $packageName
-if (Test-Path -LiteralPath $packagePath) {
+$shaPath = "$packagePath.sha256"
+if ((Test-Path -LiteralPath $packagePath) -or (Test-Path -LiteralPath $shaPath)) {
     throw "Önceki paket korunuyor; aynı sürümün üzerine yazılmaz: $packagePath"
 }
 
@@ -102,44 +101,56 @@ foreach ($readmePath in @('README.md', 'README.tr.md')) {
 & $node.Source --test (Get-ChildItem -LiteralPath (Join-Path $projectRoot 'tests') -File | Where-Object { $_.Name -match '\.test\.(js|mjs)$' } | ForEach-Object FullName)
 if ($LASTEXITCODE -ne 0) { throw 'Sürüm testleri başarısız; paket oluşturulmadı.' }
 
-# dist: canlı yüklenebilir paketlenmemiş kopya (eski kopya yenilenir; zip'ler release/'de durur)
-foreach ($stale in @('manifest.json', 'assets', 'popup', 'options', 'src')) {
-    $stalePath = Join-Path $distDir $stale
-    if (Test-Path -LiteralPath $stalePath) { Remove-Item -LiteralPath $stalePath -Recurse -Force }
-}
-Copy-Item -LiteralPath (Join-Path $projectRoot 'manifest.json') -Destination $distDir -Force
-foreach ($dir in @('assets', 'popup', 'options', 'src')) {
-    Copy-Item -LiteralPath (Join-Path $projectRoot $dir) -Destination (Join-Path $distDir $dir) -Recurse -Force
-}
-
-$archiveInputs = @(
-    (Join-Path $distDir 'manifest.json'),
-    (Join-Path $distDir 'assets'),
-    (Join-Path $distDir 'popup'),
-    (Join-Path $distDir 'options'),
-    (Join-Path $distDir 'src')
-)
-Compress-Archive -LiteralPath $archiveInputs -DestinationPath $packagePath -CompressionLevel Optimal
-
+Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-$archive = [System.IO.Compression.ZipFile]::OpenRead($packagePath)
+if (-not (Test-Path -LiteralPath $releaseDir)) { New-Item -ItemType Directory -Path $releaseDir | Out-Null }
+$temporaryPackage = Join-Path $releaseDir ('.' + [guid]::NewGuid() + '.zip.tmp')
+$temporarySha = "$temporaryPackage.sha256.tmp"
 try {
-    $entries = @($archive.Entries | ForEach-Object { $_.FullName.Replace('\', '/') })
-    foreach ($requiredEntry in $requiredFiles) {
-        $requiredEntry = $requiredEntry.Replace('\', '/')
-        if ($entries -notcontains $requiredEntry) {
-            throw "ZIP içinde gerekli dosya bulunamadı: $requiredEntry"
+    $archive = [System.IO.Compression.ZipFile]::Open($temporaryPackage, [System.IO.Compression.ZipArchiveMode]::Create)
+    try {
+        foreach ($relativePath in $requiredFiles) {
+            $sourcePath = Join-Path $projectRoot $relativePath
+            $entry = $relativePath.Replace('\', '/')
+            [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $sourcePath, $entry, [System.IO.Compression.CompressionLevel]::Optimal) | Out-Null
+        }
+    } finally { $archive.Dispose() }
+    $archive = [System.IO.Compression.ZipFile]::OpenRead($temporaryPackage)
+    try {
+        $expected = $requiredFiles | ForEach-Object { $_.Replace('\', '/') } | Sort-Object
+        $actual = $archive.Entries.FullName | Sort-Object
+        if ($archive.Entries.Count -ne $requiredFiles.Count -or (Compare-Object $expected $actual -CaseSensitive)) {
+            throw 'ZIP içeriği beklenen uzantı dosyalarıyla eşleşmiyor.'
+        }
+    } finally { $archive.Dispose() }
+
+    # Refresh only the generated unpacked extension paths after validating the archive.
+    if (-not (Test-Path -LiteralPath $distDir)) { New-Item -ItemType Directory -Path $distDir | Out-Null }
+    $resolvedDist = Get-Item -LiteralPath $distDir -Force
+    if (-not $resolvedDist.PSIsContainer -or $resolvedDist.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        throw "Beklenmeyen dist klasörü: $distDir"
+    }
+    foreach ($stale in @('manifest.json', 'assets', 'popup', 'options', 'src')) {
+        $stalePath = Join-Path $distDir $stale
+        if (Test-Path -LiteralPath $stalePath) {
+            $resolvedStale = Get-Item -LiteralPath $stalePath -Force
+            if ($resolvedStale.FullName -ne (Join-Path $resolvedDist.FullName $stale) -or $resolvedStale.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                throw "Beklenmeyen dist yolu: $stalePath"
+            }
+            Remove-Item -LiteralPath $resolvedStale.FullName -Recurse -Force
         }
     }
-    if ($entries | Where-Object { $_ -match '(^|/)(setup|\.git)(/|$)' -or $_ -match '\.(exe|bat)$' }) {
-        throw 'ZIP paketi kurulum veya geliştirme artığı içeriyor.'
-    }
+    [System.IO.Compression.ZipFile]::ExtractToDirectory($temporaryPackage, $distDir)
+
+    (Get-FileHash -LiteralPath $temporaryPackage -Algorithm SHA256).Hash.ToLowerInvariant() + "  $packageName" | Set-Content -LiteralPath $temporarySha -Encoding ASCII
+    [IO.File]::Move($temporarySha, $shaPath)
+    try { [IO.File]::Move($temporaryPackage, $packagePath) }
+    catch { Remove-Item -LiteralPath $shaPath -Force; throw }
 }
 finally {
-    $archive.Dispose()
+    foreach ($temporary in @($temporaryPackage, $temporarySha)) {
+        if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Force }
+    }
 }
-
-$shaPath = "$packagePath.sha256"
-(Get-FileHash -LiteralPath $packagePath -Algorithm SHA256).Hash.ToLower() + "  $packageName" | Set-Content -LiteralPath $shaPath -Encoding ASCII
 
 Write-Host "ZIP paketi oluşturuldu: $packagePath" -ForegroundColor Green

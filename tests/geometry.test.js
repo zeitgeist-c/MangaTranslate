@@ -38,20 +38,19 @@ vm.runInContext(source, context);
   assert.equal(neg.y, 0);
   assert.equal(neg.adjusted, true);
 
-  // ── sag/alt tasma goruntu icine sigdirilir ────────────────────────────────
+  // Clip overflow while preserving the visible part of the model's box.
   const over = context.fitBubbleBoxToImage(750, 570, 100, 50, 800, 600);
-  assert.equal(over.x, 700);
-  assert.equal(over.y, 550);
+  assert.equal(over.x, 750);
+  assert.equal(over.y, 570);
+  assert.equal(over.width, 50);
+  assert.equal(over.height, 30);
   assert.equal(over.adjusted, true);
 
   // ── tamamen disaridaki kutu atilir ────────────────────────────────────────
   assert.equal(context.fitBubbleBoxToImage(900, 700, 50, 50, 800, 600), null);
   assert.equal(context.fitBubbleBoxToImage('x', 10, 50, 50, 800, 600), null);
 
-  // ── sifir olcu kalan alana genisler ───────────────────────────────────────
-  const zero = context.fitBubbleBoxToImage(10, 10, 0, 0, 800, 600);
-  assert.equal(zero.width, 790);
-  assert.equal(zero.height, 590);
+  assert.equal(context.fitBubbleBoxToImage(10, 10, 0, 0, 800, 600), null);
 
   // ── validateBubbles: gecerli balon korunur ────────────────────────────────
   const ok = context.validateBubbles(
@@ -71,7 +70,7 @@ vm.runInContext(source, context);
     [],
   );
 
-  // ── goruntu disi balon elenir, uzun metin 200 karaktere kirpilir ──────────
+  // Off-image bubbles are discarded and longer dialogue is preserved.
   assert.deepEqual(
     plain(context.validateBubbles([{ text: 'Hi', x: 900, y: 700, width: 50, height: 50 }], 800, 600)),
     [],
@@ -81,7 +80,7 @@ vm.runInContext(source, context);
     800, 600,
   );
   assert.equal(long.length, 1);
-  assert.equal(long[0].text.length, 200);
+  assert.equal(long[0].text.length, 500);
 
   console.log('Geometri (clamp/fit/validate) testleri gecti.');
 })();

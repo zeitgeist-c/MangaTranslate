@@ -10,14 +10,21 @@ const errors = [];
 try {
   let worker = browser.serviceWorkers()[0] || await browser.waitForEvent('serviceworker');
   const extensionId = new URL(worker.url()).host, base = `chrome-extension://${extensionId}/`;
+  const { openrouter, gemini } = await worker.evaluate(() => Object.fromEntries(
+    Object.entries(MLProviders.catalog).map(([provider, entries]) => [provider, entries.map(([id]) => id)])));
+  const preferred = openrouter[0], alternate = openrouter[1], contributor = 'synthetic/model-contributor';
   await worker.evaluate(async () => {
     await chrome.storage.local.set({ openrouterApiKey: 'sk-or-synthetic-12345678901234567890', googleApiKeys: [{ id: 'g1', key: 'AIza-synthetic-12345678901234567890', label: 'İzleme', lastTestStatus: 'success' }], activeGoogleApiKeyId: 'g1' });
-    await chrome.storage.sync.set({ translationProvider: 'openrouter', openrouterModel: 'qwen/qwen3.8-flash', enabled: true });
+    const { model } = MLProviders.settings({ translationProvider: 'openrouter' });
+    await chrome.storage.sync.set({ translationProvider: 'openrouter', openrouterModel: model, enabled: true, uiLanguage: 'tr' });
     globalThis.__checks = [];
     globalThis.fetch = async (url, options) => {
       if (String(url).endsWith('/api/v1/key') || String(url).endsWith('/v1beta/models')) {
         __checks.push({ url: String(url), method: options.method }); return new Response(JSON.stringify({ data: {}, models: [] }), { headers: { 'Content-Type': 'application/json' } });
       }
+      if (new URL(url).pathname === '/api/v1/models') return new Response(JSON.stringify({
+        data: [{ id: 'synthetic/model-contributor', architecture: { input_modalities: ['text', 'image'] } }]
+      }), { headers: { 'Content-Type': 'application/json' } });
       throw new Error('Test blocks all other provider requests');
     };
   });
@@ -30,12 +37,10 @@ try {
   const popup = await browser.newPage(); popup.on('pageerror', error => errors.push(error.message));
   await popup.goto(base + 'popup/popup.html');
   await popup.waitForFunction(() => document.querySelector('#key-summary').textContent.includes('Kayıtlı'));
-  assert.equal(await popup.locator('input[type=password]').count(), 0); assert.equal(await popup.locator('#model option').count(), 6);
+  assert.equal(await popup.locator('input[type=password]').count(), 0); assert.equal(await popup.locator('#model option').count(), openrouter.length);
   await worker.evaluate(() => chrome.storage.sync.set({ openrouterModel: 'google/gemini-2.5-flash-lite' }));
-  await popup.waitForFunction(() => document.querySelector('#model').value === '' && document.querySelector('#btn-full-chapter').disabled);
-  assert.match(await popup.locator('#model').textContent(), /Model kaldırıldı/);
-  assert.equal(await worker.evaluate(async () => (await chrome.storage.sync.get('openrouterModel')).openrouterModel), 'google/gemini-2.5-flash-lite');
-  await popup.locator('#model').selectOption('qwen/qwen3.8-flash');
+  await popup.waitForFunction(id => document.querySelector('#model').value === id && document.querySelector('#notice').textContent.includes(id), preferred);
+  assert.equal(await worker.evaluate(async () => (await chrome.storage.sync.get('openrouterModel')).openrouterModel), preferred);
   await popup.waitForFunction(() => !document.querySelector('#btn-full-chapter').disabled);
   await options.getByRole('button', { name: 'Kontrol et', exact: true }).click();
   await options.waitForFunction(() => document.querySelector('#key-list').textContent.includes('Bağlantı doğrulandı'));
@@ -76,11 +81,11 @@ try {
   await options.locator('.key-card').nth(1).getByRole('button', { name: 'Aktif yap' }).click();
   await popup.locator('#provider-gemini').click();
   await popup.waitForFunction(() => document.querySelector('#key-summary').textContent.includes('Google yedek'));
-  assert.equal(await popup.locator('#model option').count(), 3);
+  assert.equal(await popup.locator('#model option').count(), gemini.length);
   options.once('dialog', dialog => dialog.accept()); await options.locator('.key-card').first().getByRole('button', { name: 'Sil', exact: true }).click();
   await options.waitForFunction(() => document.querySelectorAll('.key-card').length === 1);
   await popup.locator('#provider-openrouter').click();
-  await popup.waitForFunction(() => document.querySelector('#model').value === 'qwen/qwen3.8-flash');
+  await popup.waitForFunction(id => document.querySelector('#model').value === id, preferred);
   await options.getByRole('button', { name: 'Çeviri Tercihleri', exact: true }).click();
   await options.locator('#series-name').fill('__proto__'); await options.locator('#translation-glossary').fill('Knight = Şövalye');
   await options.locator('#translation-instructions').fill('Karakter sesini koru');
@@ -96,9 +101,9 @@ try {
   await popup.waitForFunction(() => !document.querySelector('#model').disabled);
   // Force a storage failure only inside this isolated extension page.
   await popup.evaluate(() => { globalThis.__syncSet = chrome.storage.sync.set; chrome.storage.sync.set = async () => { throw new Error('Synthetic write failure'); }; });
-  await popup.locator('#model').selectOption('qwen/qwen3.7-flash');
+  await popup.locator('#model').selectOption(alternate);
   await popup.waitForFunction(() => document.querySelector('#notice').textContent.includes('Synthetic write failure'));
-  assert.equal(await popup.locator('#model').inputValue(), 'qwen/qwen3.8-flash');
+  assert.equal(await popup.locator('#model').inputValue(), preferred);
   await popup.evaluate(() => chrome.storage.sync.set = __syncSet);
   await popup.reload(); await popup.waitForFunction(() => document.querySelector('#key-summary').textContent.includes('Kayıtlı'));
   const snapshot = await worker.evaluate(() => MLKeys.action({ type: 'ML_KEYS_LIST', provider: 'openrouter' }));
@@ -114,10 +119,11 @@ try {
   // Settings action focuses an existing page rather than creating a duplicate.
   const count = browser.pages().length; await popup.locator('#settings').click(); await popup.waitForTimeout(100);
   assert.equal(browser.pages().length, count);
-  await options.getByRole('button', { name: 'Hakkında', exact: true }).click();
-  const catalog = await options.evaluate(() => MLProviders.catalog.openrouter.map(([id]) => ({ id, architecture: { input_modalities: ['text', 'image'] } })));
-  await options.route('https://openrouter.ai/api/v1/models', route => route.fulfill({ contentType: 'application/json', body: JSON.stringify({ data: catalog }) }));
-  await options.locator('#refresh-models').click(); await options.waitForFunction(() => document.querySelector('#model-availability').textContent.startsWith('6/6'));
+  await options.locator('[data-section="models"]').click();
+  const routerModels = options.locator('#model-list .card').filter({ hasText: 'OpenRouter' });
+  const refreshLabel = await options.evaluate(() => T('models_refresh'));
+  await routerModels.getByRole('button', { name: refreshLabel, exact: true }).click();
+  await popup.waitForFunction(id => Array.from(document.querySelector('#model').options).some(option => option.value === id), contributor);
   const reader = await browser.newPage(); await reader.route('**/*', route => route.fulfill({ contentType: 'text/html', body: '<html><body>Isolated reader fixture</body></html>' }));
   await reader.goto('https://fixture.invalid/chapter');
   const tab = await worker.evaluate(async url => (await chrome.tabs.query({})).find(t => t.url === url), reader.url());
@@ -127,11 +133,11 @@ try {
   }, tab);
   await popup.locator('#enabled-toggle').uncheck(); await popup.waitForFunction(() => document.querySelector('#btn-full-chapter').disabled);
   await popup.locator('#enabled-toggle').check(); await popup.waitForFunction(() => !document.querySelector('#btn-full-chapter').disabled);
-  await popup.locator('#model').selectOption('meta/muse-spark-1.3-contributor');
+  await popup.locator('#model').selectOption(contributor);
   await popup.waitForFunction(() => !document.querySelector('#contributor-row').hidden);
   await popup.locator('#contributor-consent').check();
   await popup.waitForFunction(() => !document.querySelector('#model').disabled);
-  await popup.locator('#model').selectOption('qwen/qwen3.8-flash');
+  await popup.locator('#model').selectOption(preferred);
   await popup.waitForFunction(() => document.querySelector('#contributor-row').hidden);
   await popup.locator('#btn-translate-page').click();
   assert.equal(await worker.evaluate(id => chrome.tabs.sendMessage(id, { type: 'GET_TRANSLATION_MODE' }), tab.id).then(r => r.mode), 'selection');
@@ -149,6 +155,6 @@ try {
   const result = { version, migration: true, multiKeyBothProviders: true, concurrentTabs: true, noSecretInDOM: true,
     metadataChecks: checks.length, responsiveWidths: [1000, 500, 360], enlargedText: true, failedSaveRestoresSelection: true,
     dirtyPreferencesPreserved: true, lastKeyDisablesTranslation: true, settingsTabReused: true, workerRestart: true, keyboardAdd: true,
-    popupTranslationActions: true, contributorConsent: true, modelCatalog: true, realProviderCalls: 0, browser: browser.browser().version() };
+    popupTranslationActions: true, contributorConsent: true, modelCatalog: true, realProviderCalls: 0, browser: await other.evaluate(() => navigator.userAgent) };
   await writeFile('reports/settings-smoke.json', JSON.stringify(result, null, 2)); console.log(JSON.stringify(result));
 } finally { await browser.close(); }

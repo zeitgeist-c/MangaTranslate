@@ -33,11 +33,18 @@ globalThis.MLKeys = (() => {
       const endpoint = provider === 'openrouter' ? 'https://openrouter.ai/api/v1/key'
         : 'https://generativelanguage.googleapis.com/v1beta/models';
       const headers = provider === 'gemini' ? { 'x-goog-api-key': entry.key } : { Authorization: `Bearer ${entry.key}` };
-      const response = await fetch(endpoint, { method: 'GET', signal: controller.signal, headers }), data = await response.json();
-      const valid = provider === 'openrouter' ? data.data && typeof data.data === 'object' : Array.isArray(data.models);
-      if (response.ok && !data.error && valid)
-        return { status: 'success', message: T('check_ok_detail') };
-      return { status: response.status === 401 ? 'invalid' : response.status === 429 ? 'rate_limited' : 'error', message: T('check_http', { status: response.status }) };
+      const response = await fetch(endpoint, { method: 'GET', signal: controller.signal, headers, credentials: 'omit', redirect: 'error' });
+      if (!response.ok) {
+        const status = [401, 403].includes(response.status) ? 'invalid' : response.status === 429 ? 'rate_limited' : 'error';
+        return { status, message: T('check_http', { status: response.status }) };
+      }
+      const data = await response.json();
+      const valid = provider === 'openrouter'
+        ? data?.data && typeof data.data === 'object' && !Array.isArray(data.data)
+        : Array.isArray(data?.models);
+      return valid && !data.error
+        ? { status: 'success', message: T('check_ok_detail') }
+        : { status: 'error', message: T('check_failed') };
     } catch { return { status: 'error', message: T('check_failed') }; }
     finally { clearTimeout(timer); }
   }
@@ -74,7 +81,7 @@ globalThis.MLKeys = (() => {
   // Service-worker-only rotation source. Never sent to popup/options; UI keeps using safe().
   const all = provider => queue(async () => (await load(provider)).list.map(k => ({ id: k.id, key: k.key })));
   chrome.runtime.onMessage.addListener((m, sender, respond) => {
-    if (!m?.type?.startsWith('ML_KEYS_')) return;
+    if (typeof m?.type !== 'string' || !m.type.startsWith('ML_KEYS_')) return;
     const allowed = ['popup/popup.html', 'options/settings.html'].map(path => chrome.runtime.getURL(path));
     if (sender.id !== chrome.runtime.id || !allowed.includes(sender.url?.split(/[?#]/)[0])) { respond({ ok: false, error: T('keys_only_settings') }); return; }
     action(m).then(value => respond({ ok: true, value })).catch(error => respond({ ok: false, error: error.message })); return true;

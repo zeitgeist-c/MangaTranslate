@@ -98,29 +98,7 @@ const values = vm.runInContext('GEMINI_MODEL_VALUES', context);
   // ── Sert tavan tek sabit: yumusak tavan makinesi v3.1.5'te kaldirildi ──────
   assert.equal(vm.runInContext('REQUEST_TIMEOUT', context), 45000, 'model basina tavan 45sn olmali');
 
-  // ── content.js: bekleme suresi kuyruk derinligiyle buyur, tavani asmaz ─────
   const contentSource = fs.readFileSync(path.join(root, 'src/content.js'), 'utf8');
-  const timeoutFnStart = contentSource.indexOf('function translationTimeoutMsForQueueDepth');
-  assert.ok(timeoutFnStart > 0, 'content.js icinde translationTimeoutMsForQueueDepth bulunamadi');
-  let braceDepth = 0;
-  let timeoutFnEnd = -1;
-  for (let i = contentSource.indexOf('{', timeoutFnStart); i < contentSource.length; i++) {
-    if (contentSource[i] === '{') braceDepth++;
-    else if (contentSource[i] === '}') { braceDepth--; if (braceDepth === 0) { timeoutFnEnd = i + 1; break; } }
-  }
-  assert.ok(timeoutFnEnd > 0, 'translationTimeoutMsForQueueDepth govdesi kapanmadi');
-  const timeoutContext = vm.createContext({});
-  vm.runInContext(
-    'const QUICK_TRANSLATE_TIMEOUT_MS = 75000; const TRANSLATE_TIMEOUT_PER_JOB_MS = 16000;' +
-    'const TRANSLATE_TIMEOUT_MAX_MS = 240000;',
-    timeoutContext,
-  );
-  vm.runInContext(contentSource.slice(timeoutFnStart, timeoutFnEnd), timeoutContext);
-  const timeoutFor = timeoutContext.translationTimeoutMsForQueueDepth;
-  assert.equal(timeoutFor(0), 75000, 'bos kuyrukta taban bekleme');
-  assert.equal(timeoutFor(3), 123000, 'kuyruktaki her is icin 16sn pay');
-  assert.equal(timeoutFor(50), 240000, 'ust sinir 240sn');
-  assert.equal(timeoutFor(undefined), 75000);
 
   // ── Sonuc kutusu meta satiri: model + sure ────────────────────────────────
   const metaStart = contentSource.indexOf('function resultMetaText');
@@ -135,5 +113,5 @@ const values = vm.runInContext('GEMINI_MODEL_VALUES', context);
     'Gemini 3.5 Flash Lite · yedek model · 1.1 sn');
   assert.equal(metaContext.resultMetaText(null), '');
 
-  console.log('Model zinciri, adaptif kuyruk, dinamik bekleme ve meta satiri testleri gecti.');
+  console.log('Model zinciri, adaptif kuyruk ve meta satiri testleri gecti.');
 })().catch(error => { console.error(error); process.exitCode = 1; });

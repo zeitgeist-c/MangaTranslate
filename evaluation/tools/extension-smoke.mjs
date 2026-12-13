@@ -36,10 +36,14 @@ try {
     worker = await nextWorker;
     await wake.close();
   }
-  worker.on('console', message => { logs.push(message.text()); console.log('[worker] ' + message.text().slice(0, 250)); });
+  worker.on('console', message => {
+    if (message.type() === 'error') logs.push(message.text());
+    console.log('[worker] ' + message.text().slice(0, 250));
+  });
   const extensionId = new URL(worker.url()).host;
   await worker.evaluate(async ({detector, delay, invalidRegion}) => {
-    await chrome.storage.sync.set({ translationProvider: 'openrouter', openrouterModel: 'qwen/qwen3.8-flash', enabled: true, localDetector: detector });
+    const { model } = MLProviders.settings({ translationProvider: 'openrouter' });
+    await chrome.storage.sync.set({ translationProvider: 'openrouter', openrouterModel: model, enabled: true, localDetector: detector, uiLanguage: 'tr' });
     await chrome.storage.local.set({ openrouterApiKey: 'synthetic-key-no-real-provider-access' });
     globalThis.__providerCalls = []; globalThis.__activeProviderCalls = 0; globalThis.__peakProviderCalls = 0; globalThis.__syntheticDelay = delay;
     globalThis.__invalidRegion=invalidRegion;
@@ -96,7 +100,8 @@ try {
   try { await popup.waitForFunction(() => document.querySelector('#provider-openrouter').getAttribute('aria-pressed') === 'true'); }
   catch (error) { console.log('[popup-diagnostic]', await popup.evaluate(() => ({ provider: document.querySelector('#provider-openrouter')?.outerHTML, notice: document.querySelector('#notice')?.textContent, summary: document.querySelector('#key-summary')?.textContent }))); throw error; }
   assert.equal(await popup.locator('input[type=password]').count(), 0);
-  assert.equal(await popup.locator('#model option').count(), 6);
+  assert.equal(await popup.locator('#model option').count(), await worker.evaluate(async () =>
+    MLProviders.effectiveModels('openrouter', await MLProviders.modelPreferences()).length));
   assert.match(await popup.locator('#key-summary').textContent(), /Kayıtlı/);
   const firstWallMs = performance.now() - start;
   assert.ok(job.pages.every(p => ['done', 'review'].includes(p.state)), 'Every fixture image must complete without processing errors');
@@ -111,6 +116,7 @@ try {
     });
     assert.ok(delta < 1, 'Extension layer must remain aligned after scroll/resize'); alignment.push({ width, delta });
   }
+  await mkdir('reports', { recursive: true });
   await page.screenshot({ path: 'reports/extension-smoke.png' });
   await page.evaluate(() => { scrollTo(0, 0); document.querySelector('[data-mangalens-ui="page"]').style.visibility = 'hidden'; });
   await page.screenshot({ path: 'reports/extension-render.png' });
@@ -163,12 +169,11 @@ try {
   await waitResumed(beforeResume);
   const restartCalls = await worker.evaluate(() => globalThis.__unexpectedCalls);
   assert.equal(restartCalls, 0, 'Service-worker restart must preserve completed translation cache');
-  const peakConcurrency = await worker.evaluate(() => globalThis.__peakProviderCalls || 0).catch(()=>0);
-  const report = { date: new Date().toISOString(), extensionId, version: await worker.evaluate(() => chrome.runtime.getManifest().version), browser: await browser.browser().version(), firstWallMs,
+  const report = { date: new Date().toISOString(), extensionId, version: await worker.evaluate(() => chrome.runtime.getManifest().version), browser: await page.evaluate(() => navigator.userAgent), firstWallMs,
     pages: job.pages.map(p => ({ state: p.state, regions: p.regions, translated: p.translated, issues: p.issues?.length, error: p.error, timing: p.timing, backend: p.backend })),
     calls, peakConcurrency: measuredPeak, syntheticDelayMs: Number(process.env.PROVIDER_DELAY_MS || 0), metrics: job.metrics, alignment, shapeCheck, turkishGlyphRender: true, overflowRejected: true, resumeProviderCalls: secondCalls.length - calls.length, serviceWorkerRestartProviderCalls: restartCalls, profile, errors: logs, realLocalModels: true, syntheticTranslation: true, realProviderCalled: false,
     source: 'Local reader fixture using user-supplied chapter image; not live-site or human quality acceptance.' };
-  await mkdir('reports', { recursive: true }); await writeFile(process.env.DUPLICATE_IMAGES === '1' ? 'reports/extension-duplicate-smoke.json' : process.env.FULL_CHAPTER === '1' ? 'reports/extension-full-chapter.json' : process.env.ML_TEST_PROFILE ? 'reports/extension-resume-smoke.json' : 'reports/extension-smoke.json', JSON.stringify(report, null, 2));
+  await writeFile(process.env.DUPLICATE_IMAGES === '1' ? 'reports/extension-duplicate-smoke.json' : process.env.FULL_CHAPTER === '1' ? 'reports/extension-full-chapter.json' : process.env.ML_TEST_PROFILE ? 'reports/extension-resume-smoke.json' : 'reports/extension-smoke.json', JSON.stringify(report, null, 2));
   console.log(JSON.stringify(report, null, 2));
   assert.equal(logs.length, 0, 'Extension errors must not be ignored');
 } finally { await browser?.close(); await new Promise(resolve => server.close(resolve)); }

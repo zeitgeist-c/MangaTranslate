@@ -10,7 +10,7 @@ const samples = [
   ['long', resolve('.local/chapter-174/002.webp')]
 ];
 const files = new Map(samples.map(([name, path]) => [`/sample/${name}`, path]));
-for (const file of ['geometry.mjs', 'rtdetr.mjs', 'ppocr.mjs']) { files.set('/' + file, resolve(root, 'src/page/lib', file)); files.set('/lib/' + file, resolve(root, 'src/page/lib', file)); }
+for (const file of ['geometry.mjs', 'rtdetr.mjs', 'ppocr.mjs', 'db.mjs']) { files.set('/' + file, resolve(root, 'src/page/lib', file)); files.set('/lib/' + file, resolve(root, 'src/page/lib', file)); }
 files.set('/layout.mjs', resolve(root, 'src/page/layout.mjs'));
 for (const file of ['ort.all.bundle.min.mjs', 'ort-wasm-simd-threaded.jsep.mjs', 'ort-wasm-simd-threaded.jsep.wasm']) files.set('/vendor/' + file, resolve(root, 'src/page/vendor', file));
 for (const file of ['detector_int8.onnx', 'detector-v4-s_int8.onnx', 'ppocrv5_det.onnx']) files.set('/models/' + file, resolve(root, 'src/page/models', file));

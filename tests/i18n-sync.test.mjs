@@ -32,10 +32,10 @@ function fixture() {
   };
 }
 
-test('set() abonelere bildirir', () => {
+test('setting a language persists before notifying subscribers', async () => {
   const f = fixture();
   // dogrudan cagir: onChange kaydi context icinde yapilir
-  vm.runInContext('globalThis.__seen = []; MLI18N.onChange(l => globalThis.__seen.push(l)); MLI18N.set("de");', f.context);
+  await vm.runInContext('globalThis.__seen = []; MLI18N.onChange(l => globalThis.__seen.push(l)); MLI18N.set("de");', f.context);
   const seenIn = vm.runInContext('globalThis.__seen', f.context);
   assert.deepEqual([...seenIn], ['de']);
   assert.equal(f.data.uiLanguage, 'de');
@@ -50,8 +50,25 @@ test('storage degisimi dili gunceller ve bildirir', () => {
   assert.deepEqual([...seenIn], ['ja']);
 });
 
-test('bilinmeyen kod ingilizceye duser', () => {
+test('bilinmeyen kod ingilizceye duser', async () => {
   const f = fixture();
-  vm.runInContext('MLI18N.set("xx")', f.context);
+  await vm.runInContext('MLI18N.set("xx")', f.context);
   assert.equal(f.lang(), 'en');
+});
+
+test('a failed language write leaves the displayed language unchanged', async () => {
+  const f = fixture();
+  f.context.chrome.storage.sync.set = async () => { throw new Error('quota exceeded'); };
+  await assert.rejects(vm.runInContext('MLI18N.set("de")', f.context), /quota exceeded/);
+  assert.equal(f.lang(), 'en');
+});
+
+test('an in-flight storage read cannot overwrite a newer language event', async () => {
+  const f = fixture();
+  let finishRead;
+  f.context.chrome.storage.sync.get = () => new Promise(resolve => { finishRead = resolve; });
+  const reading = vm.runInContext('MLI18N.get()', f.context);
+  f.fire({ uiLanguage: { newValue: 'ja' } });
+  finishRead({ uiLanguage: 'de' });
+  assert.equal(await reading, 'ja');
 });

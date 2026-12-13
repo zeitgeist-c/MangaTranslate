@@ -32,8 +32,13 @@ globalThis.MLUI = (() => {
     if (v.ok === false) throw new Error(v.error || T('models_refresh_failed', { provider }));
     return v;
   }
+  async function setModelsEnabled(provider, modelIds, enabled) {
+    const response = await chrome.runtime.sendMessage({ type: 'ML_MODELS_SET_ENABLED', provider, modelIds, enabled });
+    if (!response?.ok) throw new Error(response?.error || T('conn_failed'));
+    return response.value;
+  }
   const STATUS_KEYS = { untested: 'status_untested', success: 'status_success', invalid: 'status_invalid', rate_limited: 'status_rate_limited', error: 'status_error' };
   const statuses = new Proxy({}, { get: (_t, code) => T(STATUS_KEYS[code] || 'status_untested') });
   function status(code) { return T(STATUS_KEYS[code] || 'status_untested'); }
-  return { defaults, settings, keys, openSettings, models, modelsRefresh, statuses, status };
+  return { defaults, settings, keys, openSettings, models, modelsRefresh, setModelsEnabled, statuses, status };
 })();

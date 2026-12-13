@@ -13,7 +13,8 @@ try {
  await worker.evaluate(async()=>{
   globalThis.fetch=async()=>{throw new Error('Store assets: network forbidden');};
   await chrome.storage.local.set({openrouterApiKeys:[{id:'demo',label:'Örnek hesap',key:'sk-or-demo-not-a-real-key-000000000000'}],activeOpenrouterApiKeyId:'demo',openrouterApiKey:'sk-or-demo-not-a-real-key-000000000000'});
-  await chrome.storage.sync.set({translationProvider:'openrouter',openrouterModel:'qwen/qwen3.8-flash',enabled:true});
+  const { model } = MLProviders.settings({ translationProvider: 'openrouter' });
+  await chrome.storage.sync.set({translationProvider:'openrouter',openrouterModel:model,enabled:true,uiLanguage:'tr'});
  });
  const base=`chrome-extension://${new URL(worker.url()).host}/`,page=await browser.newPage();
  await page.goto(base+'options/settings.html#keys/openrouter');
