@@ -132,7 +132,7 @@ Veri akışını da açıkça yazar:
 
 ## Kurulum
 
-Sürüm paketi: `release/MangaLensTR-3.10.0.zip`.
+Sürüm paketi: [MangaLensTR-3.10.1.zip](https://github.com/zeitgeist-c/MangaTranslate/releases/download/v3.10.1/MangaLensTR-3.10.1.zip).
 
 Uzantı `dist/` klasöründen paketsiz yüklenir (canlı test kopyası):
 

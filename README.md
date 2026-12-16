@@ -132,7 +132,7 @@ It also states the data flow plainly:
 
 ## Install
 
-Release package: `release/MangaLensTR-3.10.0.zip`.
+Release package: [MangaLensTR-3.10.1.zip](https://github.com/zeitgeist-c/MangaTranslate/releases/download/v3.10.1/MangaLensTR-3.10.1.zip).
 
 The extension is loaded unpacked from `dist/` (live test copy):
 
