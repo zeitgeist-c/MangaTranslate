@@ -76,7 +76,7 @@ Bölüm panelinde **Görünüm ve kontrol araçları → Kontrol listesi** üzer
 
 ![Popup · OpenRouter](./docs/screenshots/02-popup-openrouter.png)
 
-Aynı popup, OpenRouter sekmesi etkin. Model listesi OpenRouter kataloğuna döner (`gpt-6-luna` varsayılan, alternatif olarak `gemma-4-26b` ve `muse-ember`) ve anahtar özeti o sağlayıcının kendi anahtarlarını yansıtır.
+Aynı popup, OpenRouter sekmesi etkin. Model listesi OpenRouter kataloğuna döner (`gpt-6-luna` varsayılan, alternatif olarak `gemma-4-26b` ve `meta/muse-ember-1.1` (ücretli)) ve anahtar özeti o sağlayıcının kendi anahtarlarını yansıtır.
 
 Her sağlayıcı bağımsızdır: Gemini anahtarı OpenRouter altında asla görünmez, tersi de geçmez.
 

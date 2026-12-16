@@ -7,20 +7,16 @@ globalThis.MLProviders = (() => {
     ['gemini-3.5-flash-lite', 'Gemini 3.5 Flash Lite'],
     ['gemma-4-26b-a4b-it', 'Gemma 4 26B A4B'],
   ];
+  const oldPaid = 'meta/muse-ember', oldFree = 'meta/muse-ember-1.1:free', muse = 'meta/muse-ember-1.1';
   const router = [
     // 2026-10-17 live endpoint check: healthy status + strict JSON (response_format/structured_outputs).
     // GLM 5.3 Flash removed after the owner's live test produced no translation.
     ['openai/gpt-6-luna', 'GPT-6 Luna'],
     ['google/gemma-4-26b-a4b-it', 'Gemma 4 26B'],
-    ['meta/muse-ember', 'Muse Ember'],
-    // Free sibling of Muse Ember, listed right below the paid one.
-    // { free: true } marks the static row as zero-cost for badges and filters.
-    ['meta/muse-ember-1.1:free', 'Muse Ember 1.1 (Free)', { free: true }],
+    [muse, 'Muse Ember 1.1'],
   ];
-  /* Catalog revision: existing installs gain newly added static rows once,
-   * without touching models the owner already switched off. */
-  const STATIC_CATALOG_VERSION = 2;
-  const STATIC_ROWS_ADDED = { 2: ['openrouter:meta/muse-ember-1.1:free'] };
+  const STATIC_CATALOG_VERSION = 3;
+  const retired = (provider, id) => provider === 'openrouter' && (id === oldPaid || id === oldFree);
   const catalog = Object.freeze({ gemini: google, openrouter: router });
   // Translation needs visible JSON, not a provider's default reasoning budget.
   // GPT-6 Luna reasons by default; disable for cost/latency and use the strict
@@ -44,7 +40,8 @@ globalThis.MLProviders = (() => {
   }
   function settings(raw = {}, prefs) {
     const provider = raw.translationProvider === 'openrouter' ? 'openrouter' : 'gemini';
-    const model = raw[providerModelKey(provider)] || effectiveModels(provider, prefs)[0]?.modelId;
+    const selected = raw[providerModelKey(provider)] || effectiveModels(provider, prefs)[0]?.modelId;
+    const model = provider === 'openrouter' && selected === oldPaid ? muse : selected;
     if (!resolveModel(provider, model, prefs)) throw new Error(T('err_model_unsupported'));
     if (model.endsWith('-contributor') && raw.contributorConsent !== true) throw new Error(T('err_contributor_consent'));
     return { provider, model, profileVersion: version, processingVersion, geminiFallback: raw.geminiFallback === true, contentType: ['manga', 'manhwa', 'manhua'].includes(raw.contentType) ? raw.contentType : 'auto',
@@ -56,6 +53,11 @@ globalThis.MLProviders = (() => {
   function migrate(raw = {}, prefs) {
     const provider = raw.translationProvider === 'openrouter' ? 'openrouter' : 'gemini';
     const key = raw[providerModelKey(provider)];
+    // A retired free selection must never silently start charging for translations.
+    if (retired(provider, key)) {
+      const model = key === oldPaid && resolveModel(provider, muse, prefs) ? muse : null;
+      return { provider, model, migrated: model !== null };
+    }
     if (resolveModel(provider, key, prefs)) return { provider, model: key, migrated: false };
     const model = effectiveModels(provider, prefs)[0]?.modelId ?? null;
     return { provider, model, migrated: model !== null };
@@ -87,10 +89,10 @@ REGION ORDER: ${JSON.stringify(regions.map(r => r.regionId))}`;
       .replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
     const data = JSON.parse(cleaned);
     if (!data || !Array.isArray(data.regions) || data.regions.length !== expected.length) throw new Error(T('err_region_mismatch'));
-    const allowed = new Set(expected), seen = new Set();
+    const allowed = new Set(expected), seen = new Map();
     for (const r of data.regions) {
       if (!r || !allowed.has(r.regionId) || seen.has(r.regionId)) throw new Error(T('err_id_mismatch'));
-      seen.add(r.regionId);
+      seen.set(r.regionId, r);
       delete r.validationError;
       if (typeof r.status === 'string') r.status = r.status.trim().toLowerCase();
       if (r.status === 'unreadable') { r.sourceText ??= ''; r.translatedText ??= ''; if (typeof r.translatedText === 'string' && !r.translatedText.trim()) r.translatedText=''; }
@@ -102,11 +104,11 @@ REGION ORDER: ${JSON.stringify(regions.map(r => r.regionId))}`;
         r.sourceText = ''; r.translatedText = ''; r.status = 'unreadable'; r.validationError = 'invalid_translation_result';
       }
     }
-    return expected.map(id => data.regions.find(r => r.regionId === id));
+    return expected.map(id => seen.get(id));
   }
   function routerBody(model, promptText, images, maxTokens = 8192, regionsOutput = false, allowed) {
     const ids = Array.isArray(allowed) ? allowed : router.map(([id]) => id);
-    if (!ids.includes(model)) throw new Error('Bilinmeyen OpenRouter modeli');
+    if (retired('openrouter', model) || !ids.includes(model)) throw new Error('Bilinmeyen OpenRouter modeli');
     const schema = { type: 'object', additionalProperties: false, required: ['regions'], properties: { regions: { type: 'array', items: {
       type: 'object', additionalProperties: false, required: ['regionId', 'sourceText', 'translatedText', 'status'], properties: {
         regionId: { type: 'string', enum: images.map(image => image.regionId) }, sourceText: { type: 'string' }, translatedText: { type: 'string' }, status: { type: 'string', enum: ['translated', 'unreadable'] }
@@ -148,19 +150,18 @@ REGION ORDER: ${JSON.stringify(regions.map(r => r.regionId))}`;
     return keys;
   }
   function defaultPrefs() { return { models: [], enabled: staticKeys(), refreshedAt: {}, catalogVersion: STATIC_CATALOG_VERSION }; }
-  /* Catalog migration: a stored pref set from an older catalog gains only the rows that
-   * version introduced. Rows the owner switched off stay off: once the version is recorded,
-   * the same row is never re-added. */
   function migrateStaticCatalog(prefs, storedVersion) {
-    // The stored version is the only trustworthy source: a merged default would
-    // mask an old install that has no catalogVersion field at all.
-    const version = Number.isInteger(storedVersion) ? storedVersion : 1;
-    if (version >= STATIC_CATALOG_VERSION) return prefs;
-    const enabled = new Set(prefs.enabled || []);
-    for (let v = version + 1; v <= STATIC_CATALOG_VERSION; v++) {
-      for (const key of STATIC_ROWS_ADDED[v] || []) enabled.add(key);
+    const keep = key => key !== 'openrouter:' + oldPaid && key !== 'openrouter:' + oldFree;
+    const enabled = new Set(prefs.enabled.filter(keep));
+    const disabled = (prefs.disabled || []).filter(keep);
+    const key = 'openrouter:' + muse;
+    if (!(storedVersion >= STATIC_CATALOG_VERSION) && !disabled.includes(key) &&
+        (prefs.enabled.includes('openrouter:' + oldPaid) || prefs.enabled.includes('openrouter:' + oldFree))) {
+      enabled.add(key);
     }
-    return { ...prefs, enabled: [...enabled], catalogVersion: STATIC_CATALOG_VERSION };
+    return { ...prefs, enabled: [...enabled], disabled,
+      models: prefs.models.filter(m => m && !retired(m.provider, m.modelId)),
+      catalogVersion: storedVersion >= STATIC_CATALOG_VERSION ? storedVersion : STATIC_CATALOG_VERSION };
   }
   async function modelPreferences() {
     try {
@@ -183,6 +184,7 @@ REGION ORDER: ${JSON.stringify(regions.map(r => r.regionId))}`;
     const raw = provider === 'gemini' ? item?.name : item?.id;
     const modelId = String(raw || '').replace(/^models\//, '');
     if (!/^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$/.test(modelId)) return null;
+    if (retired(provider, modelId)) return null;
     if (provider === 'openrouter' && (modelId === 'openrouter/free' || modelId === 'openrouter/auto')) return null;
     if (provider === 'gemini') {
       if (Array.isArray(item?.supportedGenerationMethods) && !item.supportedGenerationMethods.includes('generateContent')) return null;
@@ -269,7 +271,7 @@ REGION ORDER: ${JSON.stringify(regions.map(r => r.regionId))}`;
       out.push(e); seen.add(e.modelId);
     }
     for (const m of p.models || []) {
-      if (!m || m.provider !== provider || seen.has(m.modelId)) continue;
+      if (!m || m.provider !== provider || retired(provider, m.modelId) || seen.has(m.modelId)) continue;
       if (!enabled.has(`${provider}:${m.modelId}`)) continue;
       out.push({ provider, modelId: m.modelId, label: String(m.label || m.modelId).slice(0, 160),
         source: 'discovered', free: classifyPrice(m), image: m.image !== false, pricing: m.pricing || null });
@@ -281,7 +283,7 @@ REGION ORDER: ${JSON.stringify(regions.map(r => r.regionId))}`;
     const p = prefs && Array.isArray(prefs.enabled) ? prefs : defaultPrefs();
     const out = staticEntries(provider), seen = new Set(out.map(e => e.modelId));
     for (const m of p.models || []) {
-      if (!m || m.provider !== provider || seen.has(m.modelId)) continue;
+      if (!m || m.provider !== provider || retired(provider, m.modelId) || seen.has(m.modelId)) continue;
       seen.add(m.modelId);
       out.push({ provider, modelId: m.modelId, label: String(m.label || m.modelId).slice(0, 160),
         source: 'discovered', free: classifyPrice(m), image: m.image !== false, pricing: m.pricing || null });

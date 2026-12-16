@@ -76,7 +76,7 @@ In the chapter panel, open **View and control tools → Checklist** to jump to a
 
 ![Popup · OpenRouter](./docs/screenshots/02-popup-openrouter.png)
 
-The same popup with the OpenRouter tab active. The model list changes to OpenRouter's catalogue (`gpt-6-luna` default, with `gemma-4-26b` and `muse-ember` as alternatives), and the key summary reflects that provider's own keys.
+The same popup with the OpenRouter tab active. The model list changes to OpenRouter's catalogue (`gpt-6-luna` default, with `gemma-4-26b` and `meta/muse-ember-1.1` (paid) as alternatives), and the key summary reflects that provider's own keys.
 
 Each provider is independent: a Gemini key never appears under OpenRouter and vice versa.
 

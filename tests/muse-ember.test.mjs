@@ -5,8 +5,10 @@ import vm from 'node:vm';
 import { webcrypto } from 'node:crypto';
 
 const root = new URL('../', import.meta.url);
-const FREE_ID = 'meta/muse-ember-1.1:free';
-const PAID_ID = 'meta/muse-ember';
+const OLD_FREE = 'meta/muse-ember-1.1:free';
+const FREE_ID = 'other/vision:free';
+const OLD_PAID = 'meta/muse-ember';
+const PAID_ID = 'meta/muse-ember-1.1';
 
 const providerSources = await Promise.all(
   ['i18n.js', 'i18n-strings-all.js', 'providers.js'].map(x => readFile(new URL(`src/${x}`, root), 'utf8'))
@@ -38,7 +40,7 @@ function providerFixture(stored = {}) {
 }
 
 /* Worker fixture: model catalog refresh and provider calls with a fake fetch. */
-const FREE_PREFS = () => ({ models: [], enabled: [`openrouter:${FREE_ID}`], refreshedAt: {}, catalogVersion: 2 });
+const FREE_PREFS = () => ({ modelPreferences: { models: [{ provider: 'openrouter', modelId: FREE_ID }], enabled: [`openrouter:${FREE_ID}`], refreshedAt: {}, catalogVersion: 2 } });
 const OR_KEYS = () => ({ openrouterApiKeys: [{ id: 'k1', key: 'RKEY', label: 'R', isActive: true }], activeOpenrouterApiKeyId: 'k1' });
 /* vm-realm objects fail deepStrictEqual on prototypes; compare via JSON. */
 const sameJson = (a, b) => assert.deepEqual(JSON.parse(JSON.stringify(a)), b);
@@ -66,89 +68,58 @@ function workerFixture(fetchImpl, stored = {}) {
   return { context, stored, writes, calls };
 }
 
-test('the free Muse Ember row sits directly under the paid one and is flagged free', () => {
-  const { P } = providerFixture();
-  const ids = P.catalog.openrouter.map(([id]) => id);
-  const paidAt = ids.indexOf(PAID_ID);
-  assert.ok(paidAt >= 0, 'paid Muse Ember stays in the catalog');
-  assert.equal(ids[paidAt + 1], FREE_ID, 'free row is the next catalog entry');
-  const entries = P.allModels('openrouter', P.defaultPrefs());
-  const free = entries.filter(e => e.modelId === FREE_ID);
-  assert.equal(free.length, 1);
-  assert.equal(free[0].label, 'Muse Ember 1.1 (Free)');
-  assert.equal(free[0].free, true);
-  assert.equal(P.isFreeModel(free[0]), true);
-  assert.equal(P.isPaidModel(free[0]), false);
-  const paid = entries.find(e => e.modelId === PAID_ID);
-  assert.equal(paid.free, false);
-  assert.equal(P.isPaidModel(paid), true);
-  assert.equal(P.filterModels(entries, '', 'free').filter(e => e.modelId === FREE_ID).length, 1);
-  assert.equal(P.filterModels(entries, '', 'paid').filter(e => e.modelId === FREE_ID).length, 0);
+test('only paid Muse Ember 1.1 survives storage migration and catalog refresh', async () => {
+  const ids = [OLD_FREE, OLD_PAID, PAID_ID];
+  const models = ids.map(modelId => ({ provider: 'openrouter', modelId }));
+  const stored = { ...OR_KEYS(), modelPreferences: { models, enabled: ids.map(id => 'openrouter:' + id), catalogVersion: 2 } };
+  const { context: w, writes } = workerFixture(async () => ({ ok: true, json: async () => ({ data: ids.map(id => ({ id })) }) }), stored);
+  const P = w.MLProviders;
+  const prefs = await P.modelPreferences();
+  assert.equal(writes.length, 0);
+  assert.equal(prefs.catalogVersion, 3);
+  sameJson(prefs.enabled, ['openrouter:' + PAID_ID]);
+  assert.equal((await w.mlRefreshModels('openrouter')).ok, true);
+  sameJson(stored.modelPreferences.models.map(m => m.modelId), [PAID_ID]);
+  const entries = P.allModels('openrouter', stored.modelPreferences);
+  sameJson(P.filterModels(entries, 'muse', 'paid').map(m => m.label), ['Muse Ember 1.1']);
+  assert.equal(P.filterModels(entries, 'muse', 'free').length, 0);
+  for (const id of [OLD_FREE, OLD_PAID]) assert.throws(() => P.routerBody(id, '', [], 10, false, ids));
 });
 
-test('reading an older catalog exposes new rows without writing over a settings update', async () => {
-  const stored = { modelPreferences: {
-    models: [], enabled: ['openrouter:openai/gpt-6-luna', 'openrouter:google/gemma-4-26b-a4b-it', `openrouter:${PAID_ID}`],
-    refreshedAt: { openrouter: 1700000000000 } } };
-  const { context, writes } = providerFixture(stored);
-  const prefs = await context.MLProviders.modelPreferences();
-  assert.ok(prefs.enabled.includes(`openrouter:${FREE_ID}`), 'new option is visible in an existing install');
-  assert.ok(prefs.enabled.includes(`openrouter:${PAID_ID}`), 'paid row stays enabled');
-  assert.ok(prefs.enabled.includes('openrouter:openai/gpt-6-luna'));
-  assert.equal(prefs.catalogVersion, 2);
-  assert.equal(writes.length, 0, 'only an explicit preference mutation persists migration');
-  const again = await context.MLProviders.modelPreferences();
-  assert.deepEqual(again.enabled, prefs.enabled, 'migration is idempotent');
-  assert.equal(again.catalogVersion, 2);
+test('old paid selection upgrades, free selection waits for an explicit choice', async () => {
+  for (const id of [OLD_PAID, OLD_FREE]) {
+    const { P } = providerFixture({ modelPreferences: { models: [], enabled: ['openrouter:' + id, 'openrouter:openai/gpt-6-luna'] } });
+    const prefs = await P.modelPreferences();
+    assert.ok(prefs.enabled.includes('openrouter:' + PAID_ID));
+    const raw = { translationProvider: 'openrouter', openrouterModel: id };
+    if (id === OLD_FREE) {
+      assert.throws(() => P.settings(raw, prefs));
+      assert.equal(P.migrate(raw, prefs).model, null);
+    } else {
+      assert.equal(P.settings(raw, prefs).model, PAID_ID);
+      assert.equal(P.migrate(raw, prefs).model, PAID_ID);
+    }
+  }
 });
 
-test('a static row the owner switched off is never re-enabled by migration or by discovery', async () => {
-  const stored = { modelPreferences: {
-    models: [], enabled: ['openrouter:openai/gpt-6-luna', `openrouter:${PAID_ID}`],
-    refreshedAt: {}, catalogVersion: 2 } };
-  const { context } = providerFixture(stored);
-  const prefs = await context.MLProviders.modelPreferences();
-  assert.ok(!prefs.enabled.includes(`openrouter:${FREE_ID}`), 'disabled row stays off');
-
-  const pages = [{ data: [
-    { id: FREE_ID, name: 'Muse Ember 1.1 (free)', architecture: { input_modalities: ['image', 'text'] }, pricing: { prompt: '0', completion: '0' } },
-    { id: 'other/model', name: 'Other', architecture: { input_modalities: ['image', 'text'] }, pricing: { prompt: '0.001', completion: '0.002' } },
-  ] }];
-  let n = 0;
-  const { context: worker, stored: workerStored } = workerFixture(async () => ({ ok: true, json: async () => pages[Math.min(n++, pages.length - 1)] }), stored);
-  workerStored.openrouterApiKeys = [{ id: 'k1', key: 'RKEY', label: 'R', isActive: true }];
-  workerStored.activeOpenrouterApiKeyId = 'k1';
-  const result = await worker.mlRefreshModels('openrouter');
-  assert.equal(result.ok, true);
-  const after = workerStored.modelPreferences;
-  assert.ok(!after.enabled.includes(`openrouter:${FREE_ID}`), 'discovery does not re-enable a disabled static row');
-  assert.ok(after.enabled.includes('openrouter:other/model'), 'newly discovered models stay enabled');
-  assert.equal(after.catalogVersion, 2, 'refresh preserves the catalog version');
-});
-
-test('discovery never duplicates the static free row in the visible list', () => {
-  const { P } = providerFixture();
-  const prefs = { ...P.defaultPrefs(), models: [
-    { provider: 'openrouter', modelId: FREE_ID, label: 'Muse Ember 1.1 (free)', free: true, image: true },
-    { provider: 'openrouter', modelId: 'other/model', label: 'Other', free: false, image: true },
-  ] };
-  const visible = P.effectiveModels('openrouter', prefs);
-  assert.equal(visible.filter(e => e.modelId === FREE_ID).length, 1);
-  const entry = visible.find(e => e.modelId === FREE_ID);
-  assert.equal(entry.source, 'static');
-  assert.equal(entry.label, 'Muse Ember 1.1 (Free)');
-  assert.equal(P.allModels('openrouter', prefs).filter(e => e.modelId === FREE_ID).length, 1);
+test('disabled Muse stays disabled after upgrade and discovery', async () => {
+  const stored = { ...OR_KEYS(), modelPreferences: { models: [], enabled: ['openrouter:' + OLD_PAID],
+    disabled: ['openrouter:' + PAID_ID, 'openrouter:' + OLD_FREE], catalogVersion: 2 } };
+  const { context: w } = workerFixture(async () => ({ ok: true, json: async () => ({ data: [{ id: PAID_ID }, { id: FREE_ID }] }) }), stored);
+  assert.equal((await w.mlRefreshModels('openrouter')).ok, true);
+  sameJson(stored.modelPreferences.enabled, ['openrouter:' + FREE_ID]);
+  sameJson(stored.modelPreferences.disabled.filter(id => id.includes('muse')), ['openrouter:' + PAID_ID]);
 });
 
 test('a free request carries the exact :free identity and zero price ceilings', () => {
   const { P } = providerFixture();
   const imgs = [{ regionId: 'r1', dataUrl: 'data:image/png;base64,AAAA' }];
-  const body = P.routerBody(FREE_ID, 'Translate', imgs, 8192, false);
+  const body = P.routerBody(FREE_ID, 'Translate', imgs, 8192, false, [FREE_ID]);
   assert.equal(body.model, FREE_ID, 'exact free identity on the wire');
   sameJson(body.provider.max_price, { prompt: 0, completion: 0, image: 0, request: 0 });
   assert.equal(body.provider.allow_fallbacks, false);
   assert.equal(body.provider.require_parameters, true);
-  assert.equal(body.reasoning, undefined, 'free row keeps the Muse Ember reasoning policy untouched');
+  assert.equal(body.reasoning, undefined, 'no reasoning override');
   const paidBody = P.routerBody(PAID_ID, 'Translate', imgs, 8192, false);
   assert.equal(paidBody.model, PAID_ID);
   assert.equal(paidBody.provider.max_price, undefined, 'paid requests keep their normal routing');
@@ -182,10 +153,10 @@ test('quota, access and compatibility errors on the free model never start a pai
     const { context, stored } = workerFixture(async (url, options) => {
       calls.push({ url, body: JSON.parse(options.body) });
       return { ok: false, status: item.status, json: async () => ({ error: { message: item.message } }) };
-    }, { ...OR_KEYS() });
+    }, { ...OR_KEYS(), ...FREE_PREFS() });
     /* 429 retries stay on the same model identity for the whole job. */
     vm.runInContext('globalThis.mlRetryTuning = { delays: [1, 1], maxWait: 5 };', context);
-    const config = { provider: 'openrouter', model: FREE_ID };
+    const config = { provider: 'openrouter', model: FREE_ID, allowed: { openrouter: [FREE_ID] } };
     await assert.rejects(context.mlProviderCall(config, 'Translate', [{ regionId: 'r1', dataUrl: 'data:image/png;base64,AAAA' }]),
       error => error.code === item.code && error.message.includes(FREE_ID));
     assert.ok(calls.length >= 1, 'the free model was actually attempted');

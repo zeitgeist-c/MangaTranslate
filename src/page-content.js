@@ -478,13 +478,24 @@
     return { pages: [...found.keys()].map(source => ({ source, state: 'queued' })),
       discovery: { imageCount: [...found.values()].reduce((n, images) => n + images.size, 0), partial } };
   }
-  function elementFor(source) { return [...document.images].find(img => (img.currentSrc || img.src) === source); }
+  function elementFor(source) {
+    for (const img of document.images) if ((img.currentSrc || img.src) === source) return img;
+  }
   function synchronize() {
+    if (!layers.size) return;
+    // Rebuild once per frame so lazy loading and replaced nodes are picked up.
+    const images = new Map();
+    for (const img of document.images) {
+      const source = img.currentSrc || img.src;
+      if (layers.has(source) && !images.has(source)) images.set(source, img);
+      if (images.size === layers.size) break;
+    }
     for (const [source, entry] of layers) {
       const warn = message => { entry.geometryError = message; if (entry.lastWarning !== message) { entry.lastWarning = message; status(message + T('panel_original_kept')); } };
-      const img = elementFor(source);
+      const img = images.get(source);
       if (!img?.isConnected) { entry.root.hidden = true; continue; }
       const r = img.getBoundingClientRect(), css = getComputedStyle(img), matrix = css.transform;
+      if (!r.width || !r.height) { entry.root.hidden = true; continue; }
       // Rotation/skew/perspective needs a matrix-aware fixture; refuse guessed alignment.
       const transform = matrix === 'none' ? null : new DOMMatrixReadOnly(matrix);
       if (transform && (!transform.is2D || Math.abs(transform.b) > .0001 || Math.abs(transform.c) > .0001 || transform.a <= 0 || transform.d <= 0)) {
@@ -508,9 +519,18 @@
       const px = offset(positions[0], cw - width), py = offset(positions[1] || '50%', ch - height);
       if (px === null || py === null) { entry.root.hidden = true; warn(T('panel_geom_position')); continue; }
       entry.geometryError = null;
-      entry.root.hidden = original;
-      entry.root.style.cssText = `position:absolute!important;pointer-events:none!important;z-index:2147483000!important;overflow:hidden!important;left:${r.left + scrollX + insetLeft}px!important;top:${r.top + scrollY + insetTop}px!important;width:${cw}px!important;height:${ch}px!important;`;
-      entry.inner.style.cssText = `position:absolute;left:${px}px;top:${py}px;width:${width}px;height:${height}px`;
+      if (entry.root.hidden !== original) entry.root.hidden = original;
+      const left = r.left + scrollX + insetLeft, top = r.top + scrollY + insetTop;
+      const g = entry.geometry;
+      if (!g || g.left !== left || g.top !== top || g.cw !== cw || g.ch !== ch) {
+        entry.root.style.cssText = `position:absolute!important;pointer-events:none!important;z-index:2147483000!important;overflow:hidden!important;left:${left}px!important;top:${top}px!important;width:${cw}px!important;height:${ch}px!important;`;
+      }
+      if (!g || g.px !== px || g.py !== py || g.width !== width || g.height !== height) {
+        entry.inner.style.cssText = `position:absolute;left:${px}px;top:${py}px;width:${width}px;height:${height}px`;
+      }
+      entry.geometry = { left, top, cw, ch, px, py, width, height };
+      if (entry.visibility && entry.visibility.boxes === boxes && entry.visibility.selected === selectedIssue && entry.visibility.region === originalRegion) continue;
+      entry.visibility = { boxes, selected: selectedIssue, region: originalRegion };
       for (const [id, patch] of entry.patches) patch.hidden = originalRegion?.source === source && originalRegion.regionId === id;
       for (const [id, marker] of entry.markers) {
         const selected = selectedIssue?.source === source && selectedIssue.regionId === id;
@@ -727,7 +747,7 @@
     if (message.type === 'ML_PAGE_PROGRESS' && running && !paused && pendingRequests.has(message.requestId)) status(message.text);
   });
   let scheduled = false;
-  function schedule() { if (scheduled) return; scheduled = true; requestAnimationFrame(() => { scheduled = false; synchronize(); }); }
+  function schedule() { if (scheduled || !layers.size) return; scheduled = true; requestAnimationFrame(() => { scheduled = false; synchronize(); }); }
   window.addEventListener('scroll', schedule, { passive: true }); window.addEventListener('resize', schedule);
   window.addEventListener('blur', () => {
     if (!originalRegion) return;

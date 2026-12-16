@@ -109,9 +109,9 @@ test('nextGeminiModel chains discovered ids after the static order', () => {
 
 test('migration skips a disabled default and stops when no model is enabled', () => {
   const raw = { translationProvider: 'openrouter', openrouterModel: 'retired/model' };
-  const prefs = { ...P.defaultPrefs(), enabled: ['openrouter:meta/muse-ember'] };
-  assert.equal(P.migrate(raw, prefs).model, 'meta/muse-ember');
-  assert.equal(P.settings({ translationProvider: 'openrouter' }, prefs).model, 'meta/muse-ember');
+  const prefs = { ...P.defaultPrefs(), enabled: ['openrouter:meta/muse-ember-1.1'] };
+  assert.equal(P.migrate(raw, prefs).model, 'meta/muse-ember-1.1');
+  assert.equal(P.settings({ translationProvider: 'openrouter' }, prefs).model, 'meta/muse-ember-1.1');
   const none = P.migrate(raw, { ...prefs, enabled: [] });
   assert.equal(none.model, null);
   assert.equal(none.migrated, false);

@@ -26,7 +26,7 @@ test('removed models migrate openly to the provider default', () => {
   const moved = what => { const m = providers.migrate(what); return [m.provider, m.model, m.migrated]; };
   assert.deepEqual(moved({ translationProvider: 'openrouter', openrouterModel: 'openai/gpt-6-luna' }), ['openrouter', 'openai/gpt-6-luna', false]);
   assert.deepEqual(moved({ translationProvider: 'openrouter', openrouterModel: 'deepseek/deepseek-v4.1-flash' }), ['openrouter', 'openai/gpt-6-luna', true]);
-  assert.equal(providers.migrate({ translationProvider: 'openrouter', openrouterModel: 'meta/muse-ember' }).migrated, false);
+  assert.equal(providers.migrate({ translationProvider: 'openrouter', openrouterModel: 'meta/muse-ember-1.1' }).migrated, false);
   assert.deepEqual(moved({}), ['gemini', 'gemini-3.5-flash-lite', true]);
   assert.equal(providers.migrate({ translationProvider: 'gemini', geminiModel: 'gemma-4-26b-a4b-it' }).migrated, false);
 });

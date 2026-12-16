@@ -1,6 +1,6 @@
 'use strict';
 /* T() is provided by the importing service-worker scope (background.js); do not redeclare here. */
-let mlOffscreenCreating;
+let mlOffscreenReady;
 const mlCalls = new Map();
 const mlLocalRequests = new Map();
 const mlRouterQueue = new MLQueue(limit => chrome.storage?.local?.set({ mlParallelLimit: limit }).catch(() => {}));
@@ -184,14 +184,18 @@ async function mlCapabilities(config) {
     return { ...value, maxRegions: mlApplyShrink(config.model, value.maxRegions) };
   } finally { if (mlCapabilityCalls.get(config.model) === operation) mlCapabilityCalls.delete(config.model); }
 }
-async function mlOffscreen(command, payload = {}) {
-  const { signal, ...data } = payload;
+async function mlEnsureOffscreen() {
   const url = chrome.runtime.getURL('src/page/offscreen.html');
   const contexts = await chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'], documentUrls: [url] });
   if (!contexts.length) {
-    if (!mlOffscreenCreating) mlOffscreenCreating = chrome.offscreen.createDocument({ url: 'src/page/offscreen.html', reasons: ['BLOBS'], justification: T('pg_offscreen_justification') }).finally(() => { mlOffscreenCreating = null; });
-    await mlOffscreenCreating;
+    await chrome.offscreen.createDocument({ url: 'src/page/offscreen.html', reasons: ['BLOBS'], justification: T('pg_offscreen_justification') });
   }
+}
+async function mlOffscreen(command, payload = {}) {
+  const { signal, ...data } = payload;
+  // Share the lookup and startup across a batch, then recheck on the next batch.
+  mlOffscreenReady ??= mlEnsureOffscreen().finally(() => { mlOffscreenReady = null; });
+  await mlOffscreenReady;
   signal?.throwIfAborted();
   const requestId = crypto.randomUUID();
   const cancel = () => chrome.runtime.sendMessage({ target: 'ml-offscreen', command: 'cancel', requestId }).catch(() => {});
